@@ -1,0 +1,144 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Nutq — Arabic TTML Transliteration Studio
+ * Copyright (C) 2026 Yaseen Abou'asy
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+:root {
+  --nutq-accent: #b45309;
+  --nutq-accent-soft: rgba(180, 83, 9, 0.14);
+  --nutq-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --font-sans: "Inter", "IBM Plex Sans Arabic", "Noto Sans JP", "Noto Sans KR", "Noto Sans SC", "Segoe UI", "Yu Gothic UI", "Malgun Gothic", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-arabic: "IBM Plex Sans Arabic", "Inter", "Noto Sans JP", "Noto Sans KR", "Noto Sans SC", "Segoe UI", Tahoma, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+html.platform-apple {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "SF Arabic", "Hiragino Sans", "Apple SD Gothic Neo", "PingFang SC", "Inter", system-ui, sans-serif;
+  --font-arabic: "SF Arabic", "IBM Plex Sans Arabic", "Geeza Pro", -apple-system, sans-serif;
+  --font-mono: "SF Mono", SFMono-Regular, "JetBrains Mono", ui-monospace, Menlo, Monaco, monospace;
+}
+
+.dark {
+  --nutq-accent: #f59e0b;
+  --nutq-accent-soft: rgba(245, 158, 11, 0.16);
+}
+
+html {
+  scroll-behavior: smooth;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--nutq-accent-soft);
+  color: inherit;
+}
+
+input,
+textarea,
+select {
+  caret-color: var(--nutq-accent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--nutq-accent);
+  outline-offset: 2px;
+}
+
+a {
+  text-underline-offset: 3px;
+}
+
+.font-arabic {
+  font-family: var(--font-arabic);
+}
+
+/* Platform-appropriate typography inside the YourLyrics renderer stage */
+html.platform-windows .yourlyrics-stage {
+  --app-font-family: "Inter", "IBM Plex Sans Arabic", "Noto Sans JP", "Noto Sans KR", "Noto Sans SC", "Segoe UI", sans-serif;
+}
+
+html.platform-apple .yourlyrics-stage {
+  --app-font-family: "SF Pro Display", "SF Arabic", "Hiragino Sans", "Apple SD Gothic Neo", "PingFang SC", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Restrained native-feeling scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(161, 161, 170, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(161, 161, 170, 0.48);
+}
+
+/* Smooth range input */
+input[type="range"] {
+  accent-color: var(--nutq-accent);
+}
+
+/* Interruptible modal backdrop & sheet transitions */
+.nutq-modal {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 180ms var(--nutq-ease-out), visibility 0s linear 180ms;
+}
+
+.nutq-modal[data-open="true"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 200ms var(--nutq-ease-out), visibility 0s linear 0s;
+}
+
+.nutq-modal-panel {
+  transform: translateY(8px) scale(0.985);
+  transition: transform 220ms var(--nutq-ease-out);
+}
+
+.nutq-modal[data-open="true"] .nutq-modal-panel {
+  transform: translateY(0) scale(1);
+}
+
+/* Adapt interactive targets for coarse pointers */
+@media (pointer: coarse) {
+  button,
+  select,
+  input[type="text"] {
+    min-height: 40px;
+  }
+}
+
+/* Respect reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

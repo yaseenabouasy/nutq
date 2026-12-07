@@ -1,0 +1,3 @@
+[submodule "vendor/yourlyrics"]
+	path = vendor/yourlyrics
+	url = https://github.com/nurislamaibekuly/yourlyrics.git

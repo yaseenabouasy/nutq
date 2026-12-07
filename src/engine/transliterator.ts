@@ -1,0 +1,756 @@
+/*
+ * Nutq — Arabic TTML Transliteration Engine
+ * Copyright (C) 2026 Yaseen Abou'asy
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+import {
+  DIALECTS,
+  SUN_LETTERS,
+  EMPHATIC_OR_GUTTURAL,
+  ARABIC_DIACRITICS_RE,
+  ARABIC_LETTER_RE,
+  KEEP_QAF_WORDS,
+  KEEP_HARD_JEEM_WORDS,
+  VOCATIVE_PARTICLES,
+  NON_IDAFA_MODIFIERS,
+  VOCATIVE_PROPER_MAP,
+  MULTIWORD_EXPRESSIONS,
+} from '../config/dialects.ts';
+import { LEXICON } from '../data/lexicon.ts';
+import {
+  stripDiacritics,
+  normalizeKey,
+  hasArabic,
+  capitalizeFirst,
+  isProperLike,
+  isDefiniteArabic,
+  isValidIdafaModifier,
+  hasPossessiveSuffix,
+  normalizeArabicPunctuation,
+  convertArabicIndicDigits,
+} from './utils.ts';
+import { detectWordLanguage, hasNonLatinScript, transliterateMultilangWord } from './multilang.ts';
+import type {
+  DialectProfile,
+  ProcessedWord,
+  RomanizationStyle,
+  TransliterateOptions,
+  TTMLWord,
+} from '../types.ts';
+
+interface MorphContext {
+  isVocativeTarget?: boolean;
+  isIdafaHead?: boolean;
+  tags: Set<string>;
+}
+
+function safeOwnGet<T>(record: Record<string, T> | undefined, key: string): T | undefined {
+  if (!record || !key) return undefined;
+  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+}
+      /* =====================================================================
+PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
+       * ===================================================================== */
+      export function mapConsonant(ch: string, dialect: DialectProfile, options: TransliterateOptions, wordClean: string, indexInWord: number): string {
+        const keepQaf = KEEP_QAF_WORDS.has(wordClean) || KEEP_QAF_WORDS.has(normalizeKey(wordClean));
+        switch (ch) {
+          case 'ب': return 'b';
+          case 'ت': return 't';
+          case 'ث': return dialect.tha;
+          case 'ج':
+            if (dialect.id === 'khaleeji' && options.gulfJeem) return 'y';
+            return dialect.jeem;
+          case 'ح': return 'h';
+          case 'خ': return 'kh';
+          case 'د': return 'd';
+          case 'ذ': return dialect.dhal;
+          case 'ر': return 'r';
+          case 'ز': return 'z';
+          case 'س': return 's';
+          case 'ش': return 'sh';
+          case 'ص': return 's';
+          case 'ض': return dialect.dad;
+          case 'ط': return 't';
+          case 'ظ': return dialect.zaa;
+          case 'ع': return "'";
+          case 'غ': return 'gh';
+          case 'ف': return 'f';
+          case 'ق': return keepQaf ? 'q' : dialect.qaf;
+          case 'ك': return 'k';
+          case 'ل': return 'l';
+          case 'م': return 'm';
+          case 'ن': return 'n';
+          case 'ه': return 'h';
+          case 'و': return 'w';
+          case 'ي': return 'y';
+          case 'ى': return 'a';
+          case 'ة': return dialect.taaMarbuta;
+          case 'ء': return "'";
+          case 'ئ': return "'";
+          case 'ؤ': return "'";
+          case 'أ': return indexInWord === 0 ? 'a' : "'";
+          case 'إ': return indexInWord === 0 ? 'i' : "'";
+          case 'آ': return 'aa';
+          case 'ا': return 'a';
+          // Persian/Iraqi/Gulf extended letters
+          case 'پ': return 'p';
+          case 'چ': return 'ch';
+          case 'ڤ': return 'v';
+          case 'گ': return 'g';
+          default: return ch;
+        }
+      }
+
+      /**
+       * Check if a word contains explicit Arabic diacritics (تشكيل).
+       * If so, transliterate directly honoring fatha, kasra, damma, shadda, sukun.
+       */
+      export function hasExplicitHarakat(word: string): boolean {
+        const vowelMarks = word.match(/[\u064B-\u0650]/g);
+        if (!vowelMarks || vowelMarks.length === 0) return false;
+        const baseLetters = stripDiacritics(word).replace(/[^ء-يٱپچڤگ]/g, '');
+        if (baseLetters.length <= 2) return vowelMarks.length >= 1;
+        return vowelMarks.length >= 2 || vowelMarks.length / baseLetters.length >= 0.4;
+      }
+
+      export function transliterateVocalized(word: string, dialect: DialectProfile, options: TransliterateOptions): string {
+        const clean = stripDiacritics(word);
+        let out = '';
+        const chars = Array.from(word);
+
+        for (let i = 0; i < chars.length; i++) {
+          const ch = chars[i];
+
+          if (/[\u064B-\u0652]/.test(ch)) continue; // handled with base letter
+
+          // Skip silent Alif of Tanween Fath (e.g. شكراً -> shukran, not shukrana)
+          if (ch === 'ا' && i === chars.length - 1 && out.endsWith('an')) {
+            continue;
+          }
+
+          // Collect diacritics right after this letter
+          let shadda = false;
+          let vowel = '';
+          let j = i + 1;
+          while (j < chars.length && /[\u064B-\u0652]/.test(chars[j])) {
+            const d = chars[j];
+            if (d === '\u0651') shadda = true;
+            else if (d === '\u064E') vowel = 'a'; // fatha
+            else if (d === '\u064F') vowel = 'u'; // damma
+            else if (d === '\u0650') vowel = 'i'; // kasra
+            else if (d === '\u064B') vowel = 'an';
+            else if (d === '\u064C') vowel = 'un';
+            else if (d === '\u064D') vowel = 'in';
+            else if (d === '\u0652') vowel = ''; // sukun
+            j++;
+          }
+
+          if (ch === 'ا' && i > 0) {
+            if (!out.endsWith('a')) out += 'a';
+            continue;
+          }
+          if (ch === 'و' && !vowel && !shadda && out.endsWith('u')) {
+            out = out.slice(0, -1) + 'oo';
+            continue;
+          }
+          if (ch === 'ي' && !vowel && !shadda && out.endsWith('i')) {
+            out = out.slice(0, -1) + 'ee';
+            continue;
+          }
+
+          const mapped = mapConsonant(ch, dialect, options, clean, i);
+          out += shadda ? mapped + mapped : mapped;
+          out += vowel;
+        }
+        return out;
+      }
+
+      /**
+       * Morphological pattern transliterator for unvocalized Arabic words not in lexicon.
+       * Handles fused vocative يالـ, definite article ال (with sun-letter assimilation),
+       * clitic prefixes, dialect-aware suffixes, and Arabic wazn templates.
+       */
+      export function transliterateMorphological(rawWord: string, dialect: DialectProfile, options: TransliterateOptions, context: MorphContext): string {
+        if (hasExplicitHarakat(rawWord)) {
+          return transliterateVocalized(rawWord, dialect, options);
+        }
+
+        let word = stripDiacritics(rawWord);
+        if (!word) return rawWord;
+
+        // 0. Fused Vocative + Definite Article (Khaleeji/Iraqi: يالغالي، يالحبيب، يالقمر)
+        if (options.nahwVocative && word.startsWith('يال') && word.length >= 5) {
+          const rest = word.slice(3);
+          const firstLetter = rest[0];
+          if (context) context.tags.add('نداء');
+          const stemRes = capitalizeFirst(lookupOrStem(rest, dialect, options, context));
+          if (options.sunLetters && SUN_LETTERS.has(firstLetter)) {
+            const sunC = mapConsonant(firstLetter, dialect, options, rest, 0);
+            if (context) context.tags.add('شمسية');
+            return `Ya${sunC}-${stemRes}`;
+          }
+          return `Yal-${stemRes}`;
+        }
+
+        // 1. Definite article الـ (and prefixed clitic + الـ like بالـ، والـ، للـ)
+        let prefixOut = '';
+        let matchedSun = false;
+
+        // Check clitic + الـ (e.g., والليل، بالحب، كالقمر), excluding اللي
+        const cliticAlMatch = word.match(/^([وبفك])ال(.{2,})$/);
+        if (cliticAlMatch && cliticAlMatch[2] === 'لي') {
+          const clitic = cliticAlMatch[1];
+          const cMap: Record<string, string> = {
+            'و': dialect.id === 'egyptian' ? 'w' : (dialect.id === 'khaleeji' || dialect.id === 'fusha' ? 'wa' : 'w'),
+            'ب': 'b',
+            'ف': 'fa',
+            'ك': 'ka',
+          };
+          return (cMap[clitic] || '') + (lookupLexicon('اللي', dialect, options) || 'elli');
+        }
+        if (cliticAlMatch) {
+          const clitic = cliticAlMatch[1];
+          const rest = cliticAlMatch[2];
+          const firstLetter = rest[0];
+          const cliticMap: Record<string, string> = {
+            'و': dialect.id === 'egyptian' ? 'we' : (dialect.id === 'khaleeji' || dialect.id === 'fusha' ? 'wa' : 'w'),
+            'ب': dialect.id === 'maghrebi' ? 'be' : 'b',
+            'ف': 'fa',
+            'ك': 'ka',
+          };
+          const cliticPrefix = cliticMap[clitic] || '';
+
+          if (options.sunLetters && SUN_LETTERS.has(firstLetter)) {
+            const sunC = mapConsonant(firstLetter, dialect, options, rest, 0);
+            const artVowel = dialect.article === 'l' ? '' : dialect.article[0];
+            prefixOut = `${cliticPrefix}${artVowel}${sunC}-`;
+            matchedSun = true;
+          } else {
+            prefixOut = `${cliticPrefix}${dialect.article}-`;
+          }
+          if (matchedSun && context) context.tags.add('شمسية');
+          const stemRes = lookupOrStem(rest, dialect, options, context);
+          return prefixOut + stemRes;
+        }
+
+        // Direct للـ (li + al)
+        if (word.startsWith('لل') && word.length >= 4 && !LEXICON[word]) {
+          const rest = word.slice(2);
+          const firstLetter = rest[0];
+          if (options.sunLetters && SUN_LETTERS.has(firstLetter)) {
+            const sunC = mapConsonant(firstLetter, dialect, options, rest, 0);
+            if (context) context.tags.add('شمسية');
+            return `l${dialect.article === 'el' ? 'e' : (dialect.article === 'l' ? '' : 'a')}${sunC}-` + lookupOrStem(rest, dialect, options, context);
+          }
+          return `l${dialect.article}-` + lookupOrStem(rest, dialect, options, context);
+        }
+
+        // Standard الـ
+        if (word.startsWith('ال') && word.length >= 4) {
+          const rest = word.slice(2);
+          const firstLetter = rest[0];
+          if (options.sunLetters && SUN_LETTERS.has(firstLetter)) {
+            const sunC = mapConsonant(firstLetter, dialect, options, rest, 0);
+            const artVowel = dialect.article === 'l' ? '' : dialect.article[0];
+            if (context) context.tags.add('شمسية');
+            return `${artVowel}${sunC}-` + lookupOrStem(rest, dialect, options, context);
+          } else {
+            return `${dialect.article}-` + lookupOrStem(rest, dialect, options, context);
+          }
+        }
+
+        // 2. Single-letter clitic prefix (e.g. بجمالك -> ب + جمالك, وهواك -> و + هواك)
+        if (/^[وبفل]/.test(word) && word.length >= 4) {
+          const c = word[0];
+          const rest = word.slice(1);
+          const restLex = lookupLexicon(rest, dialect, options);
+          if (restLex) {
+            const cMap: Record<string, string> = {
+              'و': dialect.id === 'egyptian' ? 'we ' : (dialect.id === 'khaleeji' || dialect.id === 'fusha' ? 'wa ' : 'w '),
+              'ب': 'b',
+              'ف': 'fa',
+              'ل': 'le',
+            };
+            return cMap[c] + restLex;
+          }
+        }
+
+        return stemToLatin(word, dialect, options, context);
+      }
+
+      export function lookupLexicon(word: string, dialect: DialectProfile, options: TransliterateOptions): string | null {
+        const clean = stripDiacritics(word);
+        const norm = normalizeKey(word);
+
+        // User custom dictionary has highest priority
+        const customHit = safeOwnGet(options?.customDict, clean) ?? safeOwnGet(options?.customDict, norm);
+        if (typeof customHit === 'string' && customHit.length > 0) return customHit;
+
+        const entry = safeOwnGet(LEXICON, clean) ?? safeOwnGet(LEXICON, norm);
+        if (!entry) return null;
+
+        let val = typeof entry === 'string' ? entry : (entry[dialect.id] || entry.default);
+
+        // Apply Khaleeji soft jeem -> y across initial/medial/final non-classical ج
+        if (
+          dialect.id === 'khaleeji' &&
+          options.gulfJeem &&
+          clean.includes('ج') &&
+          !KEEP_HARD_JEEM_WORDS.has(clean)
+        ) {
+          val = val.replace(/j/gi, (m) => (m === 'J' ? 'Y' : 'y'));
+        }
+
+        // Apply Khaleeji feminine kaskasa (ك -> ch) on 2nd-person -ak / -aik endings
+        if (
+          dialect.id === 'khaleeji' &&
+          options.gulfKaskasa &&
+          clean.endsWith('ك') &&
+          clean.length >= 3 &&
+          !clean.endsWith('لك')
+        ) {
+          val = val.replace(/(ai|ee|oo|a|i)k$/i, (_, v) => {
+            if (v.toLowerCase() === 'a') return 'ich';
+            return v + 'ch';
+          });
+        }
+
+        return val;
+      }
+
+      export function lookupOrStem(word: string, dialect: DialectProfile, options: TransliterateOptions, context: MorphContext): string {
+        const lex = lookupLexicon(word, dialect, options);
+        if (lex) return lex;
+        return stemToLatin(word, dialect, options, context);
+      }
+
+      /**
+       * Core stem transliterator with Arabic morphological wazn & dialect-suffix awareness.
+       */
+      export function stemToLatin(word: string, dialect: DialectProfile, options: TransliterateOptions, context: MorphContext): string {
+        const chars = Array.from(word);
+        const len = chars.length;
+        const sfx = dialect.suffixes || { ak: 'ak', hom: 'hom', kom: 'kom', ha: 'ha', na: 'na', i: 'i' };
+
+        // Egyptian / Levantine / Maghrebi ma-...-sh negation suffix (e.g. مبحبش، معرفش، مقدرش)
+        if (
+          (dialect.id === 'egyptian' || dialect.id === 'levantine' || dialect.id === 'maghrebi') &&
+          word.startsWith('م') &&
+          word.endsWith('ش') &&
+          len >= 5
+        ) {
+          const inner = word.slice(1, -1);
+          const innerLat = lookupOrStem(inner, dialect, options, context);
+          return `ma${innerLat}sh`;
+        }
+
+        // Dialect-aware possessive / plural suffixes against lexicon stem
+        const kSuffix = dialect.id === 'khaleeji' && options.gulfKaskasa ? 'ich' : sfx.ak;
+        const suffixPatterns = [
+          { re: /^(.{2,})تي$/, out: 'ti' },
+          { re: /^(.{2,})ني$/, out: 'ni' },
+          { re: /^(.{2,})لي$/, out: 'li' },
+          { re: /^(.{2,})نا$/, out: sfx.na },
+          { re: /^(.{2,})ها$/, out: sfx.ha },
+          { re: /^(.{2,})هم$/, out: sfx.hom },
+          { re: /^(.{2,})كم$/, out: sfx.kom },
+          { re: /^(.{2,})ين$/, out: 'een' },
+          { re: /^(.{2,})ون$/, out: 'oon' },
+          { re: /^(.{2,})ات$/, out: 'at' },
+          { re: /^(.{2,})چ$/, out: 'ich' },
+          { re: /^(.{2,})ك$/, out: kSuffix },
+          { re: /^(.{2,})ي$/, out: sfx.i },
+          { re: /^(.{2,})ه$/, out: dialect.id === 'egyptian' ? 'oh' : (dialect.id === 'levantine' ? 'o' : 'ah') },
+        ];
+
+        for (const sp of suffixPatterns) {
+          const m = word.match(sp.re);
+          if (m) {
+            const base = m[1];
+            const baseLex =
+              lookupLexicon(base, dialect, options) ||
+              lookupLexicon(base + 'ة', dialect, options) ||
+              (base.endsWith('ا') ? lookupLexicon(base.slice(0, -1) + 'ى', dialect, options) : null);
+            if (baseLex) {
+              let joined = baseLex;
+              if (sp.re.source.endsWith('ه$') && /[aeiou]$/i.test(joined)) {
+                return joined + 'h';
+              }
+              if (base.endsWith('ة') || LEXICON[base + 'ة']) {
+                joined = joined.replace(/[ae]h?$/, '') + 't';
+              }
+              if (/^[aeio]/.test(sp.out) && /[aei]$/.test(joined)) {
+                joined = joined.slice(0, -1);
+              }
+              return joined + sp.out;
+            }
+          }
+        }
+
+        // Pattern: مفعول (maC1C2ooC3) e.g. مكتوب، مسحور، مشهور، مظلوم
+        if (len === 5 && chars[0] === 'م' && chars[3] === 'و') {
+          const c1 = mapConsonant(chars[1], dialect, options, word, 1);
+          const c2 = mapConsonant(chars[2], dialect, options, word, 2);
+          const c3 = mapConsonant(chars[4], dialect, options, word, 4);
+          return `ma${c1}${c2}oo${c3}`;
+        }
+
+        // Pattern: فعّال (C1aC2C2aaC3) when in vocative or intensive epithet (e.g., ستار، صبار، رحال)
+        if (len === 4 && chars[2] === 'ا' && context && context.isVocativeTarget) {
+          const c1 = mapConsonant(chars[0], dialect, options, word, 0);
+          const c2 = mapConsonant(chars[1], dialect, options, word, 1);
+          const c3 = mapConsonant(chars[3], dialect, options, word, 3);
+          return `${c1}a${c2}${c2}a${c3}`;
+        }
+
+        // Pattern: فعيل (C1aC2eeC3) e.g. جميل، كريم، طويل، سعيد
+        if (len === 4 && chars[2] === 'ي' && !'اويأإ'.includes(chars[0])) {
+          const c1 = mapConsonant(chars[0], dialect, options, word, 0);
+          const c2 = mapConsonant(chars[1], dialect, options, word, 1);
+          const c3 = mapConsonant(chars[3], dialect, options, word, 3);
+          if (dialect.id === 'maghrebi') {
+            return `${c1}${c2}ee${c3}`;
+          }
+          return `${c1}a${c2}ee${c3}`;
+        }
+
+        // Pattern: فاعل (C1aaC2eC3) e.g. ساهر، عاشق، عابر، شاعر
+        if (len === 4 && chars[1] === 'ا' && !'اوي'.includes(chars[0])) {
+          const c1 = mapConsonant(chars[0], dialect, options, word, 0);
+          const c2 = mapConsonant(chars[2], dialect, options, word, 2);
+          const c3 = mapConsonant(chars[3], dialect, options, word, 3);
+          return `${c1}a${c2}e${c3}`;
+        }
+
+        // General letter-by-letter transliteration with dialect-aware vowel insertion
+        let out = '';
+        for (let i = 0; i < len; i++) {
+          const ch = chars[i];
+          const prev = i > 0 ? chars[i - 1] : '';
+          const next = i < len - 1 ? chars[i + 1] : '';
+
+          // Long vowels
+          if (ch === 'ا') {
+            if (i === 0) out += 'a';
+            else if (!out.endsWith('a')) out += 'a';
+            continue;
+          }
+          if (ch === 'ى') {
+            out += 'a';
+            continue;
+          }
+          if (ch === 'و') {
+            if (i === 0) out += dialect.id === 'maghrebi' ? 'w' : 'wa';
+            else if (i === len - 1) out += 'o';
+            else if (next === 'ا' && i === len - 2) { out += 'oo'; i++; }
+            else out += 'oo';
+            continue;
+          }
+          if (ch === 'ي') {
+            if (i === 0) out += 'ya';
+            else if (i === len - 1) out += 'i';
+            else if (prev === 'ا' || prev === 'و') out += 'y';
+            else out += 'ee';
+            continue;
+          }
+          if (ch === 'ة') {
+            // Conditioned Imala in Levantine: 'e' unless preceded by emphatic/guttural
+            if (dialect.id === 'levantine' && !EMPHATIC_OR_GUTTURAL.has(prev)) {
+              out += 'e';
+            } else {
+              out += dialect.taaMarbuta;
+            }
+            continue;
+          }
+
+          // Khaleeji feminine kaskasa on final ك
+          if (ch === 'ك' && i === len - 1 && dialect.id === 'khaleeji' && options.gulfKaskasa && len >= 3) {
+            out += 'ch';
+            continue;
+          }
+
+          const mapped = mapConsonant(ch, dialect, options, word, i);
+          out += mapped;
+
+          // Insert natural short vowel between consecutive consonants where Arabic phonology expects one
+          const isLongNext = next === 'ا' || next === 'و' || next === 'ي' || next === 'ى' || next === 'ة';
+          if (next && !isLongNext && i < len - 1) {
+            const isConsonantNow = !'اويىأإآة'.includes(ch);
+            const isConsonantNext = !'اويىأإآة'.includes(next);
+            if (isConsonantNow && isConsonantNext) {
+              const shouldInsert =
+                dialect.id === 'maghrebi'
+                  ? (i === len - 2 && len >= 3)
+                  : (i === 0 || (i === len - 2 && len === 3) || (len >= 4 && i % 2 === 0 && i < len - 1));
+              if (shouldInsert) {
+                if (dialect.id === 'iraqi' && len === 3 && i === 1) {
+                  out += 'u';
+                } else if (dialect.id === 'maghrebi') {
+                  out += 'e';
+                } else {
+                  out += (i === 0 && (ch === 'ي' || ch === 'ت' || ch === 'ن')) ? 'e' : 'a';
+                }
+              }
+            }
+          }
+        }
+
+        return out;
+      }
+
+      /* =====================================================================
+       * 6. NAHW (نحو) LINE-LEVEL CONTEXT ENGINE
+       * Processes an array of word objects in a lyric line so each word knows
+       * its grammatical neighbors: Vocative (نداء), Idafa (إضافة), fixed phrases.
+       * ===================================================================== */
+      export function transliterateLineWords(
+        words: TTMLWord[],
+        dialect: DialectProfile,
+        options: TransliterateOptions,
+      ): ProcessedWord[] {
+        const results: ProcessedWord[] = words.map((w) => ({
+          ...w,
+          latin: '',
+          tags: new Set<string>(),
+          lockedByPhrase: false,
+          spanLatin: [],
+          edited: false,
+        }));
+        const trackLang = options.language !== 'auto'
+          ? options.language
+          : (options.resolvedLanguage || 'ar');
+
+        // Pass 1: Multi-word grammatical expressions (ما شاء الله، عبد الله، على طول...)
+        for (let i = 0; i < results.length; i++) {
+          for (const expr of MULTIWORD_EXPRESSIONS) {
+            const mLen = expr.words.length;
+            if (i + mLen > results.length) continue;
+            let match = true;
+            for (let k = 0; k < mLen; k++) {
+              const normW = normalizeKey(results[i + k].arabic);
+              const normE = normalizeKey(expr.words[k]);
+              if (normW !== normE) { match = false; break; }
+            }
+            if (match) {
+              const phraseOut = expr.out[dialect.id] || expr.out.default;
+              for (let k = 0; k < mLen; k++) {
+                results[i + k].latin = phraseOut[k];
+                results[i + k].lockedByPhrase = true;
+                results[i + k].tags.add(expr.tag);
+              }
+              i += mLen - 1;
+              break;
+            }
+          }
+        }
+
+        // Pass 2: Word-by-word with Nahw context (Vocative + Idafa)
+        for (let i = 0; i < results.length; i++) {
+          const cur = results[i];
+          if (cur.lockedByPhrase) continue;
+
+          // Non-Arabic words: check Custom Dict first, then route Korean/Japanese/Chinese/Cyrillic/Greek/Hindi
+          if (!hasArabic(cur.arabic)) {
+            const trimmedRaw = cur.arabic.trim();
+            const customVal = safeOwnGet(options.customDict, trimmedRaw);
+            if (typeof customVal === 'string' && customVal.length > 0) {
+              cur.latin = customVal;
+              continue;
+            }
+            if (hasNonLatinScript(cur.arabic)) {
+              const wordLang = detectWordLanguage(cur.arabic, options.language, trackLang);
+              if (wordLang !== 'latin' && wordLang !== 'ar') {
+                cur.latin = transliterateMultilangWord(cur.arabic, wordLang, options.style, i === 0);
+                cur.tags.add(wordLang.toUpperCase());
+                continue;
+              }
+            }
+            cur.latin = convertArabicIndicDigits(normalizeArabicPunctuation(cur.arabic));
+            continue;
+          }
+
+          // Separate leading/trailing punctuation from Arabic core (including Arabic punctuation ، ؟ ؛)
+          const puncMatch = cur.arabic.match(/^([^\u0621-\u064A\u0671\u067E\u0686\u0698\u06AF\u0640\u064B-\u065F]*)([\u0621-\u064A\u0671\u067E\u0686\u0698\u06AF\u0640\u064B-\u065F]+)([^\u0621-\u064A\u0671\u067E\u0686\u0698\u06AF\u0640\u064B-\u065F]*)$/);
+          const leadPunc = convertArabicIndicDigits(normalizeArabicPunctuation(puncMatch ? puncMatch[1] : ''));
+          const rawCoreAr = puncMatch ? puncMatch[2] : cur.arabic;
+          const trailPunc = convertArabicIndicDigits(normalizeArabicPunctuation(puncMatch ? puncMatch[3] : ''));
+
+          // Detect sustained sung vowel elongation (e.g., آاااه, يااااا, حبييييبي)
+          let stretchVowel = null;
+          let stretchExtra = 0;
+          const elongMatch = rawCoreAr.match(/([اويآ])\1{2,}/);
+          let coreAr = rawCoreAr;
+          if (elongMatch) {
+            const ch = elongMatch[1];
+            stretchVowel = ch === 'و' ? 'o' : (ch === 'ي' ? 'e' : 'a');
+            stretchExtra = Math.min(6, elongMatch[0].length - 1);
+            coreAr = rawCoreAr.replace(/([اويآ])\1{2,}/g, '$1');
+          }
+          const cleanCore = stripDiacritics(coreAr);
+
+          const prevClean = i > 0 ? stripDiacritics(results[i - 1].arabic) : '';
+          const nextClean = i < results.length - 1 ? stripDiacritics(results[i + 1].arabic) : '';
+
+          // Check Vocative target (المنادى): preceded by يا / أيا / هيا
+          const isVocativeTarget = options.nahwVocative && VOCATIVE_PARTICLES.has(prevClean);
+          const isVocativeParticle = options.nahwVocative && VOCATIVE_PARTICLES.has(cleanCore) && i < results.length - 1;
+
+          // Check Idafa (الإضافة): indefinite head ending in ة (never prefixed with الـ) + valid مضاف إليه
+          const isIdafaHead =
+            options.nahwIdafa &&
+            cleanCore.endsWith('ة') &&
+            !isDefiniteArabic(cleanCore) &&
+            isValidIdafaModifier(nextClean);
+
+          const ctx = {
+            isVocativeTarget,
+            isIdafaHead,
+            tags: cur.tags,
+          };
+
+          let latin = '';
+
+          if (options.nahwVocative && /^يال.{2,}$/.test(cleanCore)) {
+            const restAr = 'ا' + cleanCore.slice(2);
+            const restLat = lookupLexicon(restAr, dialect, options) || transliterateMorphological(restAr, dialect, options, ctx);
+            latin = 'Ya ' + restLat.replace(/^([a-z]+-)([a-z])/i, (_, pre, c) => pre + c.toUpperCase());
+            cur.tags.add('نداء');
+          } else if (isVocativeTarget && safeOwnGet(VOCATIVE_PROPER_MAP, cleanCore)) {
+            latin = safeOwnGet(VOCATIVE_PROPER_MAP, cleanCore)!;
+            cur.tags.add('نداء');
+          } else {
+            const lex = lookupLexicon(coreAr, dialect, options);
+            if (lex) {
+              latin = lex;
+            } else {
+              latin = transliterateMorphological(coreAr, dialect, options, ctx);
+            }
+          }
+
+          // Re-apply sustained sung vowel elongation if present in source Arabic
+          if (stretchVowel && stretchExtra > 0) {
+            const re = new RegExp(stretchVowel + '+', 'i');
+            if (re.test(latin)) {
+              latin = latin.replace(re, (m) => m + stretchVowel.repeat(stretchExtra));
+            }
+          }
+
+          // Apply Vocative capitalization ("يا ستار" -> "Ya Sattar", "يا قمر" -> "Ya Gamar")
+          if (isVocativeParticle) {
+            latin = capitalizeFirst(latin);
+          }
+          if (isVocativeTarget) {
+            latin = capitalizeFirst(latin);
+            cur.tags.add('نداء');
+          }
+
+          // Apply Idafa taa-marbuta rule ("ليلة العيد" -> "leilet el-'eed" / "lailat al-'eed")
+          if (isIdafaHead) {
+            latin = latin.replace(/(ah|a|e)$/i, dialect.idafaTaa);
+            cur.tags.add('إضافة');
+          }
+
+          // Capitalize first word of the line (standard Apple Music lyric style)
+          if (i === 0) {
+            latin = capitalizeFirst(latin);
+          }
+
+          // Apply Romanization style (Apple Music vs Clean Latin vs Arabizi)
+          latin = applyRomanizationStyle(latin, cleanCore, options.style);
+
+          cur.latin = leadPunc + latin + trailPunc;
+        }
+
+        // Also apply romanization style to locked multiword phrases if Clean/Arabizi selected
+        for (const item of results) {
+          if (item.lockedByPhrase) {
+            item.latin = applyRomanizationStyle(item.latin, stripDiacritics(item.arabic), options.style);
+          }
+        }
+
+        return results;
+      }
+
+      /**
+       * Transforms base Latin into Apple Music house-style, Academic (ALA-LC / DIN 31635),
+       * Clean Sing-Along, or exact letter-driven Arabizi.
+       */
+      export function applyRomanizationStyle(latin: string, cleanAr: string, style: RomanizationStyle | 'standard'): string {
+        if (!latin) return latin;
+
+        if (style === 'apple' || style === 'standard') {
+          // Apple Music house-style: clean straight apostrophe, natural hyphenation
+          return latin.replace(/[’`]/g, "'");
+        }
+
+        if (style === 'academic') {
+          // Academic / ALA-LC / DIN 31635 scholarly diacritics
+          let out = latin;
+          // Long vowels -> macrons (aa -> ā, ee -> ī, oo -> ū)
+          out = out
+            .replace(/aa/g, 'ā').replace(/Aa/g, 'Ā')
+            .replace(/ee/g, 'ī').replace(/Ee/g, 'Ī')
+            .replace(/oo/g, 'ū').replace(/Oo/g, 'Ū');
+
+          // Ayn (ع) -> ʿ, Hamza (ء أ إ ئ ؤ) -> ʾ
+          if (cleanAr.includes('ع')) {
+            out = out.replace(/'/g, 'ʿ');
+          } else if (/[ءأإئؤق]/.test(cleanAr)) {
+            out = out.replace(/'/g, 'ʾ');
+          }
+
+          // Emphatics & pharyngeals based on source Arabic letters
+          if (cleanAr.includes('ح')) {
+            out = out.replace(/(^|[^kcsgt])h/g, '$1ḥ').replace(/(^|[^kcsgt])H/g, '$1Ḥ');
+          }
+          if (cleanAr.includes('ص')) {
+            out = out.replace(/s(?!h)/g, 'ṣ').replace(/S(?!h)/g, 'Ṣ');
+          }
+          if (cleanAr.includes('ط')) {
+            out = out.replace(/t(?!h)/g, 'ṭ').replace(/T(?!h)/g, 'Ṭ');
+          }
+          if (cleanAr.includes('ض')) {
+            out = out.replace(/d(?!h)/g, 'ḍ').replace(/D(?!h)/g, 'Ḍ');
+          }
+          if (cleanAr.includes('ظ')) {
+            out = out.replace(/dh/g, 'ẓ').replace(/Dh/g, 'Ẓ').replace(/z/g, 'ẓ').replace(/Z/g, 'Ẓ');
+          }
+          return out;
+        }
+
+        if (style === 'clean') {
+          // Zero-symbol Sing-Along mode
+          return latin.replace(/['’`]/g, '').replace(/-/g, ' ');
+        }
+
+        if (style === 'arabizi') {
+          let out = latin;
+          if (cleanAr.includes('ع')) {
+            out = out.replace(/'/g, '3');
+          } else if (/[قءأإئؤ]/.test(cleanAr)) {
+            out = out.replace(/'/g, '2');
+          }
+          if (cleanAr.includes('غ')) {
+            out = out.replace(/gh/gi, "3'");
+          }
+          if (cleanAr.includes('ح')) {
+            out = out.replace(/(^|[^kcsgt])h/gi, '$17');
+          }
+          if (cleanAr.includes('خ')) {
+            out = out.replace(/kh/gi, '5');
+          }
+          if (cleanAr.includes('ط')) {
+            out = out.replace(/t(?!h)/gi, '6');
+          }
+          if (cleanAr.includes('ص')) {
+            out = out.replace(/s(?!h)/gi, '9');
+          }
+          return out;
+        }
+
+        return latin;
+      }

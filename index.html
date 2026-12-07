@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en" class="antialiased">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nutq — Multi-Language TTML Transliteration Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+</head>
+<body class="bg-[#F8F7F4] text-zinc-900 dark:bg-[#121214] dark:text-zinc-100 min-h-screen font-sans antialiased">
+
+  <!-- Slim 48px Studio Top Bar -->
+  <header class="sticky top-0 z-30 h-12 bg-[#F8F7F4]/95 dark:bg-[#121214]/95 backdrop-blur-md border-b border-stone-200/90 dark:border-zinc-800/90">
+    <div class="max-w-[1440px] mx-auto px-4 h-full flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-6 h-6 rounded-md bg-amber-700 dark:bg-amber-500 text-white dark:text-zinc-950 flex items-center justify-center shrink-0 font-arabic text-xs font-bold select-none" aria-hidden="true">
+          ن
+        </div>
+        <h1 class="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 shrink-0">Nutq</h1>
+        <span class="hidden sm:inline text-xs text-zinc-400 dark:text-zinc-600" aria-hidden="true">/</span>
+        <span class="hidden sm:inline text-xs text-zinc-600 dark:text-zinc-400 truncate">Multi-Language TTML Studio</span>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <button id="btnOpenAgents" type="button" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-stone-200/70 dark:hover:bg-zinc-800 transition-colors">
+          <svg class="w-3.5 h-3.5 opacity-70" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+          </svg>
+          <span>Agents</span>
+          <span id="agentsCountBadge" class="hidden px-1.5 rounded bg-amber-700/15 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-semibold tabular-nums">0</span>
+        </button>
+
+        <button id="btnOpenDict" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-stone-200/70 dark:hover:bg-zinc-800 transition-colors">
+          <svg class="w-3.5 h-3.5 opacity-70" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>
+          </svg>
+          <span>Dictionary</span>
+          <span id="dictCountBadge" class="hidden px-1.5 rounded bg-amber-700/15 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-semibold tabular-nums">0</span>
+        </button>
+
+        <button id="btnReset" type="button" class="hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-stone-200/70 dark:hover:bg-zinc-800 transition-colors">
+          <span>New</span>
+        </button>
+
+        <button id="btnTheme" type="button" aria-label="Toggle appearance" class="w-8 h-8 rounded-md flex items-center justify-center text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-stone-200/70 dark:hover:bg-zinc-800 transition-colors">
+          <svg id="iconSun" aria-hidden="true" class="w-3.5 h-3.5 hidden dark:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+          </svg>
+          <svg id="iconMoon" aria-hidden="true" class="w-3.5 h-3.5 block dark:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-[1440px] mx-auto">
+
+    <!-- Active 2-Pane Operate Studio Workspace (single-column until TTML is loaded) -->
+    <section id="workspace" class="grid grid-cols-1 min-h-[calc(100vh-3rem)]">
+
+      <!-- LEFT INSPECTOR SIDEBAR -->
+      <aside id="studioSidebar" class="hidden bg-[#F1F0EC] dark:bg-[#18181B] border-b lg:border-b-0 lg:border-r border-stone-200 dark:border-zinc-800/90 p-4 space-y-5 lg:sticky lg:top-12 lg:h-[calc(100vh-3rem)] lg:overflow-y-auto">
+
+        <!-- Track Meta + Export Actions -->
+        <div class="space-y-3">
+          <div class="min-w-0">
+            <div class="flex items-baseline justify-between gap-2">
+              <h2 id="metaTitle" class="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 truncate"></h2>
+              <span id="metaStats" class="text-[11px] font-mono tabular-nums text-zinc-600 dark:text-zinc-400 shrink-0"></span>
+            </div>
+            <p id="metaArtist" class="text-xs text-zinc-600 dark:text-zinc-400 truncate mt-0.5"></p>
+          </div>
+
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btnCopyXml" type="button" class="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border border-stone-300 dark:border-zinc-700 bg-white dark:bg-[#1F1F23] hover:bg-stone-50 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-800 dark:text-zinc-200 transition-colors">
+              <svg class="w-3.5 h-3.5 opacity-70" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+              </svg>
+              <span>Copy</span>
+            </button>
+            <button id="btnDownloadXml" type="button" class="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-amber-700 hover:bg-amber-800 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-zinc-950 text-xs font-semibold transition-colors">
+              <svg class="w-3.5 h-3.5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>
+              </svg>
+              <span>Download</span>
+            </button>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btnExportLrc" type="button" class="px-2.5 py-1 rounded-md border border-stone-300/80 dark:border-zinc-700/80 bg-white/70 dark:bg-[#1F1F23]/70 hover:bg-stone-50 dark:hover:bg-zinc-800 text-[11px] font-medium text-zinc-700 dark:text-zinc-300 transition-colors">
+              Export .lrc
+            </button>
+            <button id="btnExportSrt" type="button" class="px-2.5 py-1 rounded-md border border-stone-300/80 dark:border-zinc-700/80 bg-white/70 dark:bg-[#1F1F23]/70 hover:bg-stone-50 dark:hover:bg-zinc-800 text-[11px] font-medium text-zinc-700 dark:text-zinc-300 transition-colors">
+              Export .srt
+            </button>
+          </div>
+        </div>
+
+        <hr class="border-stone-200 dark:border-zinc-800" />
+
+        <!-- Language Selector (Auto-Detect or Manual) -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <label for="optLanguage" class="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">Language</label>
+            <span id="detectedLangBadge" class="hidden text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-700/12 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 truncate max-w-[155px]"></span>
+          </div>
+          <select id="optLanguage" class="w-full rounded-md bg-white dark:bg-[#121214] border border-stone-300 dark:border-zinc-700 px-2.5 py-1.5 text-xs font-medium text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-amber-700 dark:focus:border-amber-500"></select>
+        </div>
+
+        <hr class="border-stone-200 dark:border-zinc-800" />
+
+        <!-- Arabic-Only Dialect & Nahw Wrapper -->
+        <div id="arabicControlsSection" class="space-y-4">
+          <div class="space-y-2">
+            <div class="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">Arabic Dialect</div>
+            <div id="dialectPicker" class="grid grid-cols-2 gap-1">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <label class="flex items-center gap-2 cursor-pointer select-none text-xs">
+              <input id="optNahwVocative" type="checkbox" checked class="w-3.5 h-3.5 rounded accent-amber-700 dark:accent-amber-500" />
+              <span class="text-zinc-800 dark:text-zinc-200">Vocative <span class="font-arabic text-zinc-600 dark:text-zinc-400">(نداء)</span></span>
+            </label>
+
+            <label class="flex items-center gap-2 cursor-pointer select-none text-xs">
+              <input id="optNahwIdafa" type="checkbox" checked class="w-3.5 h-3.5 rounded accent-amber-700 dark:accent-amber-500" />
+              <span class="text-zinc-800 dark:text-zinc-200">Idafa <span class="font-arabic text-zinc-600 dark:text-zinc-400">(ة→t)</span></span>
+            </label>
+
+            <label class="flex items-center gap-2 cursor-pointer select-none text-xs">
+              <input id="optSunLetters" type="checkbox" checked class="w-3.5 h-3.5 rounded accent-amber-700 dark:accent-amber-500" />
+              <span class="text-zinc-800 dark:text-zinc-200">Sun Letters <span class="font-arabic text-zinc-600 dark:text-zinc-400">(الـ)</span></span>
+            </label>
+
+            <label id="wrapGulfJeem" class="hidden flex items-center gap-2 cursor-pointer select-none text-xs">
+              <input id="optGulfJeem" type="checkbox" class="w-3.5 h-3.5 rounded accent-amber-700 dark:accent-amber-500" />
+              <span class="text-zinc-800 dark:text-zinc-200">Soft Gulf <span class="font-arabic text-zinc-600 dark:text-zinc-400">(ج→y)</span></span>
+            </label>
+
+            <label id="wrapGulfKaskasa" class="hidden flex items-center gap-2 cursor-pointer select-none text-xs">
+              <input id="optGulfKaskasa" type="checkbox" class="w-3.5 h-3.5 rounded accent-amber-700 dark:accent-amber-500" />
+              <span class="text-zinc-800 dark:text-zinc-200">Fem. Gulf <span class="font-arabic text-zinc-600 dark:text-zinc-400">(ك→ch)</span></span>
+            </label>
+          </div>
+
+          <hr class="border-stone-200 dark:border-zinc-800" />
+        </div>
+
+        <!-- Phonology & Style Controls -->
+        <div class="space-y-3">
+          <div class="space-y-1.5">
+            <label for="optStyle" class="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">Romanization Style</label>
+            <select id="optStyle" class="w-full rounded-md bg-white dark:bg-[#121214] border border-stone-300 dark:border-zinc-700 px-2.5 py-1.5 text-xs font-medium text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-amber-700 dark:focus:border-amber-500">
+              <option value="apple">Apple Music House-Style (')</option>
+              <option value="academic">Academic (ALA-LC / DIN)</option>
+              <option value="clean">Clean Sing-Along</option>
+              <option value="arabizi">Arabizi (3, 7, 5)</option>
+            </select>
+          </div>
+
+          <div class="space-y-1.5">
+            <label for="optMode" class="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">TTML Output</label>
+            <select id="optMode" class="w-full rounded-md bg-white dark:bg-[#121214] border border-stone-300 dark:border-zinc-700 px-2.5 py-1.5 text-xs font-medium text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-amber-700 dark:focus:border-amber-500">
+              <option value="replace">Replace transliteration</option>
+              <option value="append">Keep existing &amp; add</option>
+            </select>
+          </div>
+        </div>
+
+        <hr class="border-stone-200 dark:border-zinc-800" />
+
+        <!-- Compact Local Audio Sync Transport -->
+        <div id="audioSyncBar" class="space-y-2.5 rounded-md transition-shadow">
+          <audio id="localAudioEl" class="hidden" preload="metadata"></audio>
+          <input id="audioFileInput" type="file" accept=".mp3,.m4a,.flac,.wav,.ogg,audio/*" class="hidden" />
+
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">Audio Sync</span>
+            <span id="audioFileNameLabel" class="text-[11px] text-zinc-600 dark:text-zinc-400 truncate max-w-[130px]">Simulated clock</span>
+          </div>
+
+          <div class="flex items-center gap-2.5">
+            <button id="btnAudioPlayPause" type="button" aria-label="Play sync preview" class="w-8 h-8 rounded-md bg-amber-700 hover:bg-amber-800 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-zinc-950 flex items-center justify-center shrink-0 transition-colors" title="Play / Pause Sync Preview">
+              <svg id="iconAudioPlay" aria-hidden="true" class="w-3.5 h-3.5 ml-0.5" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <svg id="iconAudioPause" aria-hidden="true" class="w-3.5 h-3.5 hidden" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            </button>
+            <div class="flex-1 min-w-0 space-y-1">
+              <input id="audioSeekBar" type="range" min="0" max="100" step="0.05" value="0" aria-label="Seek playback position" class="w-full h-1.5 rounded-full cursor-pointer" />
+              <div class="flex items-center justify-between font-mono text-[10px] text-zinc-600 dark:text-zinc-400 tabular-nums">
+                <span id="audioTimeCur">0:00</span>
+                <span id="audioTimeDur">0:00</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <label for="audioFileInput" class="flex-1 cursor-pointer text-center px-2.5 py-1.5 rounded-md border border-stone-300 dark:border-zinc-700 bg-white dark:bg-[#1F1F23] hover:bg-stone-50 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 transition-colors">
+              Load .mp3 / .m4a / .flac
+            </label>
+            <button id="btnClearAudio" type="button" class="hidden px-2 py-1.5 rounded-md text-xs text-zinc-600 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400 transition-colors" title="Remove local audio">Clear</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- RIGHT PRIMARY STAGE -->
+      <div class="min-w-0 flex flex-col bg-white dark:bg-[#121214]">
+
+        <!-- Sticky Stage Sub-Header (Tabs + Contextual Actions — hidden until TTML loaded) -->
+        <div id="stageTabBar" class="hidden sticky top-12 z-20 bg-white/95 dark:bg-[#121214]/95 backdrop-blur-md border-b border-stone-200 dark:border-zinc-800 px-4 sm:px-6 flex items-center justify-between gap-3">
+          <div class="inline-flex items-center gap-1" role="tablist" aria-label="Workspace views">
+            <button data-tab="lyrics" type="button" role="tab" aria-selected="true" aria-controls="panelLyrics" class="tab-btn px-3 py-2.5 text-xs font-medium border-b-2 border-amber-700 dark:border-amber-500 text-zinc-900 dark:text-zinc-100 -mb-px transition-colors">
+              Lyrics
+            </button>
+            <button data-tab="renderer" type="button" role="tab" aria-selected="false" aria-controls="panelRenderer" class="tab-btn px-3 py-2.5 text-xs font-medium border-b-2 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 -mb-px transition-colors">
+              Renderer
+            </button>
+            <button data-tab="output" type="button" role="tab" aria-selected="false" aria-controls="panelOutput" class="tab-btn px-3 py-2.5 text-xs font-medium border-b-2 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 -mb-px transition-colors">
+              Output TTML
+            </button>
+            <button data-tab="source" type="button" role="tab" aria-selected="false" aria-controls="panelSource" class="tab-btn px-3 py-2.5 text-xs font-medium border-b-2 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 -mb-px transition-colors">
+              Source XML
+            </button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <p id="editHint" class="hidden md:block text-xs text-zinc-600 dark:text-zinc-400">
+              J/K lines · Space play · Click word
+            </p>
+            <div class="inline-flex items-center gap-0.5 border border-stone-300 dark:border-zinc-700 rounded-md p-0.5">
+              <button id="btnUndo" type="button" disabled aria-label="Undo" title="Undo (Ctrl+Z)" class="w-6 h-6 rounded flex items-center justify-center text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-35 disabled:pointer-events-none transition-colors">
+                <svg class="w-3.5 h-3.5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+              </button>
+              <button id="btnRedo" type="button" disabled aria-label="Redo" title="Redo (Ctrl+Y)" class="w-6 h-6 rounded flex items-center justify-center text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-35 disabled:pointer-events-none transition-colors">
+                <svg class="w-3.5 h-3.5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
+              </button>
+            </div>
+            <button id="btnToggleSelect" type="button" class="px-2.5 py-1 rounded-md border border-stone-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors">
+              Select lines
+            </button>
+          </div>
+        </div>
+
+        <!-- Batch Agent Bar -->
+        <div id="batchBar" class="hidden border-b border-amber-700/25 dark:border-amber-500/30 bg-amber-500/10 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3 text-xs">
+            <span id="batchCount" class="font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums">0 selected</span>
+            <button id="btnSelectAllLines" type="button" class="text-amber-800 dark:text-amber-300 hover:underline font-medium">Select all</button>
+            <button id="btnClearSelection" type="button" class="text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100">Clear</button>
+          </div>
+          <div class="flex items-center gap-2">
+            <label for="batchAgentSelect" class="text-xs text-zinc-600 dark:text-zinc-400">Assign agent</label>
+            <select id="batchAgentSelect" class="rounded-md bg-white dark:bg-[#18181B] border border-stone-300 dark:border-zinc-700 px-2 py-1 text-xs font-medium text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-amber-700 dark:focus:border-amber-500"></select>
+            <button id="btnApplyBatchAgent" type="button" class="px-3 py-1 rounded-md bg-amber-700 hover:bg-amber-800 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-zinc-950 text-xs font-semibold transition-colors">
+              Apply
+            </button>
+          </div>
+        </div>
+
+    <!-- Empty State (Focused Centered Drop Sheet) -->
+    <section id="emptyState" class="max-w-xl mx-auto w-full px-4 sm:px-6 py-12 sm:py-16">
+      <div class="mb-6">
+        <h2 class="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+          Pronunciation for TTML
+        </h2>
+        <p class="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+          Apple Music-style transliteration for Arabic, Korean, Japanese, Chinese, Russian, Kazakh, Ukrainian, Greek &amp; Hindi TTML files. Runs locally in your browser.
+        </p>
+      </div>
+
+      <div id="dropZone" class="rounded-lg bg-white dark:bg-[#18181B] border border-stone-200 dark:border-zinc-800 p-5 transition-colors">
+        <label for="fileInput" class="block cursor-pointer rounded-md border border-dashed border-stone-300 dark:border-zinc-700 hover:border-amber-700 dark:hover:border-amber-500 bg-[#F8F7F4]/60 dark:bg-[#121214]/60 px-6 py-8 text-center transition-colors">
+          <input id="fileInput" type="file" accept=".ttml,.xml,.lrc,.srt,text/xml,application/xml,text/plain" class="hidden" />
+          <svg class="w-5 h-5 text-zinc-500 dark:text-zinc-400 mx-auto mb-2.5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>
+          </svg>
+          <p class="text-sm font-medium text-zinc-900 dark:text-zinc-100">Drop a .ttml, .lrc, or .srt file anywhere</p>
+          <p class="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">or click to browse from your device</p>
+        </label>
+
+        <div class="mt-4">
+          <label for="pasteInput" class="sr-only">Paste TTML, LRC, or SRT lyrics</label>
+          <textarea id="pasteInput" rows="5" spellcheck="false" placeholder="Paste TTML XML, LRC ([00:12.34] ...), or SRT subtitles..." class="w-full rounded-md bg-[#F8F7F4] dark:bg-[#121214] border border-stone-200 dark:border-zinc-800 px-3 py-2.5 font-mono text-xs text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-500 dark:placeholder:text-zinc-500 focus:outline-none focus:border-amber-700 dark:focus:border-amber-500 resize-y"></textarea>
+        </div>
+
+        <div id="parseErrorEmpty" role="alert" class="hidden mt-3 rounded-md bg-red-500/10 border border-red-500/25 px-3 py-2 text-xs text-red-700 dark:text-red-400"></div>
+
+        <div class="mt-3.5 flex items-center justify-between gap-3">
+          <button id="btnLoadSample" type="button" class="text-xs font-medium text-amber-800 dark:text-amber-400 hover:underline">
+            Load example TTML
+          </button>
+          <button id="btnParsePaste" type="button" class="px-3.5 py-1.5 rounded-md bg-amber-700 hover:bg-amber-800 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-zinc-950 text-xs font-semibold transition-colors">
+            Transliterate
+          </button>
+        </div>
+      </div>
+    </section>
+
+        <!-- TAB 1: Interactive Lyrics Editor -->
+        <div id="panelLyrics" role="tabpanel" class="hidden divide-y divide-stone-100 dark:divide-zinc-800/80">
+          <!-- Lines injected here -->
+        </div>
+
+        <!-- TAB 2: Apple-Like Animated Renderer (vendor/yourlyrics) -->
+        <div id="panelRenderer" role="tabpanel" class="hidden p-4 sm:p-6 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div class="flex flex-wrap items-center gap-4">
+              <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input id="chkRendererPron" type="checkbox" checked class="w-3.5 h-3.5 rounded accent-amber-700 dark:accent-amber-500" />
+                <span class="font-medium text-zinc-800 dark:text-zinc-200">Show Pronunciation</span>
+              </label>
+              <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input id="chkRendererSwap" type="checkbox" class="w-3.5 h-3.5 rounded accent-amber-700 dark:accent-amber-500" />
+                <span class="text-zinc-600 dark:text-zinc-400">Pronunciation as Primary</span>
+              </label>
+            </div>
+            <span class="text-[11px] text-zinc-600 dark:text-zinc-400">
+              Powered by <strong class="text-zinc-800 dark:text-zinc-200">YourLyrics</strong> — credit <a href="https://github.com/nurislamaibekuly" target="_blank" rel="noopener noreferrer" class="underline hover:text-amber-700 dark:hover:text-amber-400">Nurislam Aibekuly</a>
+            </span>
+          </div>
+
+          <div id="yourlyricsStage" class="yourlyrics-stage border border-zinc-800/80">
+            <div id="yourlyricsContainer" class="lyrics">
+              <div class="lyrics-mask">
+                <div class="lyrics-track"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: Generated Output TTML -->
+        <div id="panelOutput" role="tabpanel" class="hidden flex-1 flex flex-col">
+          <div class="px-4 sm:px-6 py-2.5 border-b border-stone-200 dark:border-zinc-800 flex items-center justify-between text-xs text-zinc-600 dark:text-zinc-400">
+            <span>Generated TTML with <code class="font-mono">&lt;transliterations&gt;</code></span>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <input id="optPrettyXml" type="checkbox" class="w-3.5 h-3.5 rounded accent-amber-700 dark:accent-amber-500" />
+              <span>Pretty print</span>
+            </label>
+          </div>
+          <textarea id="outputXmlArea" aria-label="Generated output TTML" readonly rows="24" spellcheck="false" class="w-full flex-1 p-4 sm:p-6 bg-transparent font-mono text-xs leading-relaxed text-zinc-800 dark:text-zinc-200 focus:outline-none resize-y"></textarea>
+        </div>
+
+        <!-- TAB 4: Raw Source XML -->
+        <div id="panelSource" role="tabpanel" class="hidden flex-1 flex flex-col">
+          <div class="px-4 sm:px-6 py-2.5 border-b border-stone-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+            <span class="text-xs text-zinc-600 dark:text-zinc-400">Edit source TTML</span>
+            <button id="btnReprocessSource" type="button" class="px-3 py-1 rounded-md bg-amber-700 hover:bg-amber-800 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-zinc-950 text-xs font-semibold transition-colors">
+              Apply Changes
+            </button>
+          </div>
+          <div id="parseErrorSource" role="alert" class="hidden mx-4 sm:mx-6 mt-3 rounded-md bg-red-500/10 border border-red-500/25 px-3 py-2 text-xs text-red-700 dark:text-red-400"></div>
+          <textarea id="sourceXmlArea" aria-label="Source TTML XML" rows="24" spellcheck="false" class="w-full flex-1 p-4 sm:p-6 bg-transparent font-mono text-xs leading-relaxed text-zinc-800 dark:text-zinc-200 focus:outline-none resize-y"></textarea>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- Inline Word Editor Modal -->
+  <div id="wordModal" data-open="false" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="wordModalTitle" class="nutq-modal fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/35 dark:bg-black/65 backdrop-blur-sm">
+    <div class="nutq-modal-panel w-full max-w-sm rounded-lg bg-white dark:bg-[#18181B] border border-stone-200 dark:border-zinc-800 shadow-2xl p-5 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <h3 id="wordModalTitle" class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Edit pronunciation</h3>
+          <p id="wordModalArabic" class="font-arabic text-xl font-semibold text-zinc-900 dark:text-zinc-100 mt-0.5 break-words" dir="auto"></p>
+        </div>
+        <button id="btnCloseWordModal" type="button" aria-label="Close pronunciation editor" class="w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors">
+          <svg class="w-4 h-4" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+
+      <div id="wordModalSpanInputs" class="space-y-2.5">
+        <!-- Individual span inputs if syllable-split, or single word input -->
+      </div>
+
+      <div id="wordModalRuleNote" class="hidden text-[11px] text-zinc-600 dark:text-zinc-400 bg-[#F8F7F4] dark:bg-[#121214] border border-stone-200 dark:border-zinc-800 rounded-md px-3 py-2"></div>
+
+      <div class="space-y-2">
+        <label class="flex items-center gap-2 cursor-pointer select-none text-xs text-zinc-800 dark:text-zinc-200">
+          <input id="chkApplyAllWord" type="checkbox" checked class="w-3.5 h-3.5 rounded accent-amber-700 dark:accent-amber-500" />
+          <span>Apply to all matching words in this TTML</span>
+        </label>
+
+        <label class="flex items-center gap-2 cursor-pointer select-none text-xs text-zinc-800 dark:text-zinc-200">
+          <input id="chkSaveToDict" type="checkbox" class="w-3.5 h-3.5 rounded accent-amber-700 dark:accent-amber-500" />
+          <span>Save to my personal dictionary</span>
+        </label>
+      </div>
+
+      <div class="flex items-center justify-between gap-2 pt-1">
+        <button id="btnResetWord" type="button" class="hidden px-2.5 py-1.5 rounded-md text-xs font-medium text-red-700 dark:text-red-400 hover:bg-red-500/10 transition-colors">
+          Reset
+        </button>
+        <div class="flex items-center gap-2 ml-auto">
+          <button id="btnCancelWord" type="button" class="px-3.5 py-1.5 rounded-md text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors">
+            Cancel
+          </button>
+          <button id="btnSaveWord" type="button" class="px-3.5 py-1.5 rounded-md bg-amber-700 hover:bg-amber-800 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-zinc-950 text-xs font-semibold transition-colors">
+            Save
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Dictionary Modal -->
+  <div id="dictModal" data-open="false" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="dictModalTitle" class="nutq-modal fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/35 dark:bg-black/65 backdrop-blur-sm">
+    <div class="nutq-modal-panel w-full max-w-md rounded-lg bg-white dark:bg-[#18181B] border border-stone-200 dark:border-zinc-800 shadow-2xl p-5 flex flex-col max-h-[82vh]">
+      <div class="flex items-center justify-between gap-3 pb-3 border-b border-stone-200 dark:border-zinc-800">
+        <div>
+          <h3 id="dictModalTitle" class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Custom Dictionary</h3>
+          <p class="text-[11px] text-zinc-600 dark:text-zinc-400">Personal word overrides stored locally in your browser.</p>
+        </div>
+        <button id="btnCloseDict" type="button" aria-label="Close custom dictionary" class="w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors">
+          <svg class="w-4 h-4" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+
+      <!-- Add New Pair -->
+      <div class="grid grid-cols-2 gap-2 my-3.5">
+        <input id="dictArInput" type="text" dir="auto" aria-label="Source word" placeholder="Source word" class="rounded-md bg-[#F8F7F4] dark:bg-[#121214] border border-stone-300 dark:border-zinc-700 px-3 py-2 font-arabic text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-amber-700 dark:focus:border-amber-500" />
+        <div class="flex gap-1.5">
+          <input id="dictLatInput" type="text" aria-label="Pronunciation" placeholder="Pronunciation" class="w-full min-w-0 rounded-md bg-[#F8F7F4] dark:bg-[#121214] border border-stone-300 dark:border-zinc-700 px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-amber-700 dark:focus:border-amber-500" />
+          <button id="btnAddDictEntry" type="button" class="shrink-0 px-3 py-2 rounded-md bg-amber-700 hover:bg-amber-800 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-zinc-950 text-xs font-semibold transition-colors">Add</button>
+        </div>
+      </div>
+
+      <!-- Entries List -->
+      <div id="dictList" class="flex-1 overflow-y-auto divide-y divide-stone-200/80 dark:divide-zinc-800 min-h-[120px]">
+        <!-- Populated by JS -->
+      </div>
+
+      <div class="pt-3 mt-2 border-t border-stone-200 dark:border-zinc-800 flex items-center justify-between text-xs">
+        <button id="btnExportDict" type="button" class="font-medium text-amber-800 dark:text-amber-400 hover:underline">Export JSON</button>
+        <label class="text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer font-medium">
+          Import JSON
+          <input id="importDictInput" type="file" accept=".json,application/json" class="hidden" />
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- Agents Management Modal -->
+  <div id="agentsModal" data-open="false" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="agentsModalTitle" class="nutq-modal fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/35 dark:bg-black/65 backdrop-blur-sm">
+    <div class="nutq-modal-panel w-full max-w-md rounded-lg bg-white dark:bg-[#18181B] border border-stone-200 dark:border-zinc-800 shadow-2xl p-5 flex flex-col max-h-[84vh]">
+      <div class="flex items-center justify-between gap-3 pb-3 border-b border-stone-200 dark:border-zinc-800">
+        <div>
+          <h3 id="agentsModalTitle" class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">TTML Agents</h3>
+          <p class="text-[11px] text-zinc-600 dark:text-zinc-400">Manage <code class="font-mono">ttm:agent</code> roles like vocalists, chorus, or composer.</p>
+        </div>
+        <button id="btnCloseAgents" type="button" aria-label="Close TTML agents" class="w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors">
+          <svg class="w-4 h-4" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+
+      <!-- Quick Presets -->
+      <div class="pt-3 pb-2">
+        <p class="text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-2">Quick add</p>
+        <div id="agentPresets" class="flex flex-wrap gap-1.5">
+          <button type="button" data-preset="v1|person|" class="agent-preset-btn px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#F1F0EC] dark:bg-[#27272A] border border-stone-200 dark:border-zinc-700 hover:border-amber-700/40 dark:hover:border-amber-500/40 text-zinc-800 dark:text-zinc-200 transition-colors">+ Vocal 1 (v1)</button>
+          <button type="button" data-preset="v2|person|" class="agent-preset-btn px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#F1F0EC] dark:bg-[#27272A] border border-stone-200 dark:border-zinc-700 hover:border-amber-700/40 dark:hover:border-amber-500/40 text-zinc-800 dark:text-zinc-200 transition-colors">+ Vocal 2 (v2)</button>
+          <button type="button" data-preset="v1000|group|Chorus" class="agent-preset-btn px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#F1F0EC] dark:bg-[#27272A] border border-stone-200 dark:border-zinc-700 hover:border-amber-700/40 dark:hover:border-amber-500/40 text-zinc-800 dark:text-zinc-200 transition-colors">+ Chorus</button>
+          <button type="button" data-preset="composer|person|Composer" class="agent-preset-btn px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#F1F0EC] dark:bg-[#27272A] border border-stone-200 dark:border-zinc-700 hover:border-amber-700/40 dark:hover:border-amber-500/40 text-zinc-800 dark:text-zinc-200 transition-colors">+ Composer</button>
+          <button type="button" data-preset="narrator|person|Narrator" class="agent-preset-btn px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#F1F0EC] dark:bg-[#27272A] border border-stone-200 dark:border-zinc-700 hover:border-amber-700/40 dark:hover:border-amber-500/40 text-zinc-800 dark:text-zinc-200 transition-colors">+ Narrator</button>
+        </div>
+      </div>
+
+      <!-- Custom Agent Form -->
+      <div class="my-2.5 p-3 rounded-md bg-[#F8F7F4] dark:bg-[#121214] border border-stone-200 dark:border-zinc-800 space-y-2">
+        <div class="grid grid-cols-2 gap-2">
+          <input id="agentIdInput" type="text" aria-label="Agent ID" placeholder="ID (e.g. composer)" class="rounded-md bg-white dark:bg-[#18181B] border border-stone-300 dark:border-zinc-700 px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-amber-700 dark:focus:border-amber-500" />
+          <input id="agentNameInput" type="text" aria-label="Agent display name" placeholder="Name (optional)" class="rounded-md bg-white dark:bg-[#18181B] border border-stone-300 dark:border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-amber-700 dark:focus:border-amber-500" />
+        </div>
+        <div class="flex items-center gap-2">
+          <select id="agentTypeInput" aria-label="Agent type" class="flex-1 rounded-md bg-white dark:bg-[#18181B] border border-stone-300 dark:border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-amber-700 dark:focus:border-amber-500">
+            <option value="person">person</option>
+            <option value="group">group</option>
+            <option value="character">character</option>
+            <option value="organization">organization</option>
+            <option value="other">other</option>
+          </select>
+          <button id="btnAddAgent" type="button" class="px-3.5 py-1.5 rounded-md bg-amber-700 hover:bg-amber-800 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-zinc-950 text-xs font-semibold transition-colors">Add Agent</button>
+        </div>
+      </div>
+
+      <!-- Active Agents List -->
+      <div id="agentsList" class="flex-1 overflow-y-auto divide-y divide-stone-200/80 dark:divide-zinc-800 min-h-[110px]">
+        <!-- Populated by JS -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Subtle Floating Toast -->
+  <div id="toast" role="status" aria-live="polite" class="pointer-events-none fixed bottom-6 left-1/2 -translate-x-1/2 z-50 opacity-0 translate-y-2 transition-all duration-200">
+    <div id="toastInner" class="px-4 py-2 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 text-xs font-medium shadow-lg border border-zinc-800 dark:border-stone-200"></div>
+  </div>
+
+  <footer class="max-w-5xl mx-auto px-4 sm:px-6 py-8 text-center text-[11px] text-zinc-600 dark:text-zinc-400 space-y-1">
+    <div>Nutq — Open-source multi-language TTML transliteration studio. 100% client-side. Copyright &copy; 2026 Yaseen Abou'asy. Licensed under <a href="LICENSE" class="underline hover:text-zinc-900 dark:hover:text-zinc-100">AGPL-3.0</a>.</div>
+    <div>Apple-like Lyrics Renderer powered by <code class="font-mono">vendor/yourlyrics</code> — original renderer credit: <a href="https://github.com/nurislamaibekuly" target="_blank" rel="noopener noreferrer" class="underline hover:text-zinc-900 dark:hover:text-zinc-100">Nurislam Aibekuly (github.com/nurislamaibekuly)</a>.</div>
+  </footer>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

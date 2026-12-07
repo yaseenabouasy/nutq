@@ -1,0 +1,22 @@
+# Dependencies & build output
+node_modules/
+dist/
+*.local
+
+# Local tooling & agent configs
+.agents/
+.impeccable/
+temp/
+temp
+
+# Environment & secrets
+.env
+.env.*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Local test lyrics (do not commit copyrighted tracks)
+Alf Mashallah - Ramy Sabry.ttml
