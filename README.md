@@ -81,15 +81,15 @@ When deployed on **Netlify** (configured via `netlify.toml` and `netlify/functio
 
 ```bash
 # Single word / line
-curl "https://<your-site>.netlify.app/v1/transliterate?text=ويّاه+الحياة+هتحلى&dialect=egyptian&style=apple"
+curl "https://nutq-studio.netlify.app/v1/transliterate?text=ويّاه+الحياة+هتحلى&dialect=egyptian&style=apple"
 
 # JSON POST (per-word or multi-line)
-curl -X POST "https://<your-site>.netlify.app/v1/transliterate" \
+curl -X POST "https://nutq-studio.netlify.app/v1/transliterate" \
   -H "Content-Type: application/json" \
   -d '{"text":"عمّال بحكيله واشكيله","dialect":"egyptian","style":"apple"}'
 
 # Full TTML / LRC / SRT
-curl -X POST "https://<your-site>.netlify.app/v1/ttml?dialect=egyptian&style=apple" \
+curl -X POST "https://nutq-studio.netlify.app/v1/ttml?dialect=egyptian&style=apple" \
   -H "Content-Type: application/xml" \
   --data-binary @lyrics.ttml
 ```
@@ -123,7 +123,7 @@ nutq/
 
 ## Credits & License
 
-- **Live App:** [yaseenabouasy.github.io/nutq](https://yaseenabouasy.github.io/nutq/)
+- **Live App & API:** [nutq-studio.netlify.app](https://nutq-studio.netlify.app/) (`https://nutq-studio.netlify.app/v1/health`)
 - **Repository:** [github.com/yaseenabouasy/nutq](https://github.com/yaseenabouasy/nutq)
 - **Author:** Copyright © 2026 Yaseen Abou'asy
 - **License:** [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)
