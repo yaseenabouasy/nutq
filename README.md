@@ -71,6 +71,31 @@ pnpm preview
 
 ---
 
+## HTTP API (`/v1/`)
+
+When deployed on **Netlify** (configured via `netlify.toml` and `netlify/functions/v1.ts`), both the web studio (`/`) and the `/v1/` REST API are served on the same domain:
+
+- `GET /v1/health` — API status, supported languages, dialects, and styles
+- `GET | POST /v1/transliterate` — transliterate a single word, word array, or multi-line text
+- `POST /v1/ttml` — transliterate full TTML, LRC, Enhanced LRC, or SRT (returns `application/ttml+xml`, or JSON with `?format=json`, or LRC/SRT with `?format=lrc` / `?format=srt`)
+
+```bash
+# Single word / line
+curl "https://<your-site>.netlify.app/v1/transliterate?text=ويّاه+الحياة+هتحلى&dialect=egyptian&style=apple"
+
+# JSON POST (per-word or multi-line)
+curl -X POST "https://<your-site>.netlify.app/v1/transliterate" \
+  -H "Content-Type: application/json" \
+  -d '{"text":"عمّال بحكيله واشكيله","dialect":"egyptian","style":"apple"}'
+
+# Full TTML / LRC / SRT
+curl -X POST "https://<your-site>.netlify.app/v1/ttml?dialect=egyptian&style=apple" \
+  -H "Content-Type: application/xml" \
+  --data-binary @lyrics.ttml
+```
+
+---
+
 ## Project Structure
 
 ```text

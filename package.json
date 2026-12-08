@@ -27,6 +27,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@xmldom/xmldom": "^0.9.12",
     "pinyin-pro": "^3.26.0"
   },
   "devDependencies": {
