@@ -172,6 +172,11 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
               : `${dialect.article}-`;
           return prefix + transliteratePartialTashkeel(restRaw, dialect, options).replace(/^([a-z])\1/i, '$1');
         }
+        // Preserve known LEXICON stem vowels when only a trailing kasra marks feminine -ek/-ik (e.g. حبِّك -> hobbek/hobbik)
+        const lexBase = lookupLexicon(clean, dialect, options);
+        if (lexBase && /[\u0650][ك]$/.test(word) && /ak$/i.test(lexBase)) {
+          return lexBase.replace(/ak$/i, dialect.id === 'egyptian' || dialect.id === 'levantine' ? 'ek' : 'ik');
+        }
         const chars = Array.from(word);
         const tokens: Array<{ ch: string; shadda: boolean; vowel: string | null; sukun: boolean }> = [];
 
@@ -644,10 +649,12 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           out += shaddaIndices && shaddaIndices.has(i) ? mapped + mapped : mapped;
 
           // Insert natural short vowel between consecutive consonants where Arabic phonology expects one
-          const isLongNext = next === 'ا' || next === 'و' || next === 'ي' || next === 'ى' || next === 'ة';
+          const nextIsConsonantalGlide = (next === 'و' || next === 'ي') && i + 2 < len && 'اىة'.includes(chars[i + 2]);
+          const isLongNext =
+            next === 'ا' || ((next === 'و' || next === 'ي') && !nextIsConsonantalGlide) || next === 'ى' || next === 'ة';
           if (next && !isLongNext && i < len - 1) {
             const isConsonantNow = !'اويىأإآة'.includes(ch);
-            const isConsonantNext = !'اويىأإآة'.includes(next);
+            const isConsonantNext = !'اويىأإآة'.includes(next) || nextIsConsonantalGlide;
             if (isConsonantNow && isConsonantNext) {
               const shouldInsert =
                 dialect.id === 'maghrebi'
@@ -808,6 +815,9 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
             } else {
               latin = lookupLexicon(coreAr, dialect, options) || 'min';
             }
+          } else if (cleanCore === 'ويا' && /^(عيني|قلبي|روحي|سيدي|حبيبي|ليلي|حياتي|عمري)$/.test(nextClean)) {
+            latin = dialect.id === 'egyptian' ? 'we ya' : 'wa ya';
+            cur.tags.add('نداء');
           } else if (options.nahwVocative && /^يال.{2,}$/.test(cleanCore)) {
             const restAr = 'ا' + cleanCore.slice(2);
             const restLat = lookupLexicon(restAr, dialect, options) || transliterateMorphological(restAr, dialect, options, ctx);
