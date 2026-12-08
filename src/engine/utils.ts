@@ -59,10 +59,14 @@ export function capitalizeFirst(str: string): string {
   return match[1] + match[2].toUpperCase() + match[3];
 }
 
+function hasOwn(obj: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
 export function isProperLike(word: string): boolean {
   const clean = stripDiacritics(word);
   if (clean.startsWith('ال') && clean.length > 3) return true;
-  if (clean === 'الله' || Boolean(VOCATIVE_PROPER_MAP[clean])) return true;
+  if (clean === 'الله' || hasOwn(VOCATIVE_PROPER_MAP, clean)) return true;
   return false;
 }
 
@@ -70,7 +74,7 @@ export function isDefiniteArabic(cleanWord: string): boolean {
   if (!cleanWord) return false;
   if (cleanWord.startsWith('ال') && cleanWord.length >= 4 && cleanWord !== 'اللي') return true;
   if (/^[وبفك]ال/.test(cleanWord) && cleanWord.length >= 5) return true;
-  if (cleanWord.startsWith('لل') && cleanWord.length >= 4 && !LEXICON[cleanWord]) return true;
+  if (cleanWord.startsWith('لل') && cleanWord.length >= 4 && !hasOwn(LEXICON, cleanWord)) return true;
   return false;
 }
 
@@ -83,10 +87,10 @@ export function isValidIdafaModifier(nextClean: string): boolean {
   if (!nextClean || nextClean.length < 2) return false;
   const norm = normalizeKey(nextClean);
   if (NON_IDAFA_MODIFIERS.has(nextClean) || NON_IDAFA_MODIFIERS.has(norm)) return false;
-  if (/^(هت|بت|بن|بي|حي|حت|ست|سي)/.test(nextClean) && nextClean.length >= 4 && !LEXICON[nextClean]) return false;
-  if (isDefiniteArabic(nextClean) || nextClean === 'الله' || Boolean(VOCATIVE_PROPER_MAP[nextClean])) return true;
+  if (/^(هت|بت|بن|بي|حي|حت|ست|سي)/.test(nextClean) && nextClean.length >= 4 && !hasOwn(LEXICON, nextClean)) return false;
+  if (isDefiniteArabic(nextClean) || nextClean === 'الله' || hasOwn(VOCATIVE_PROPER_MAP, nextClean)) return true;
   if (nextClean.endsWith('ة')) return false;
   if (hasPossessiveSuffix(nextClean)) return true;
-  if (LEXICON[nextClean] || LEXICON[norm]) return true;
+  if (hasOwn(LEXICON, nextClean) || hasOwn(LEXICON, norm)) return true;
   return false;
 }

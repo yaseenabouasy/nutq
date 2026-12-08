@@ -153,6 +153,17 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
         options: TransliterateOptions,
       ): string {
         const clean = stripDiacritics(word);
+        // Peel conjunction و on partially vocalized words (e.g. وعَلم -> wa 'alam, ومِن -> wa min)
+        if (clean.startsWith('و') && clean.length >= 3 && !clean.startsWith('وي') && !/^و(لا|ال)/.test(clean)) {
+          const rawChars = Array.from(word);
+          let idx = 1;
+          while (idx < rawChars.length && /[\u064B-\u0652]/.test(rawChars[idx])) idx++;
+          const restRaw = rawChars.slice(idx).join('');
+          if (/[\u064B-\u0650]/.test(restRaw)) {
+            const wPrefix = dialect.id === 'egyptian' ? 'we ' : (dialect.id === 'khaleeji' || dialect.id === 'fusha' ? 'wa ' : 'w ');
+            return wPrefix + transliteratePartialTashkeel(restRaw, dialect, options);
+          }
+        }
         // Handle definite article الـ + sun letters before vocalizing stem (e.g. الرِّق -> er-ri')
         if (clean.startsWith('ال') && clean.length >= 4 && clean !== 'اللي') {
           let stripCount = 0;
@@ -238,6 +249,8 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           } else if (!sukun && !isLast && next && !'اوىة'.includes(ch) && !'اوي'.includes(next.ch)) {
             if (tokens.length >= 3 && i === 0) {
               out += dialect.shortDefault;
+            } else if (tokens.length === 3 && i === 1 && !tokens[0].sukun && tokens[0].vowel === 'a') {
+              out += 'a';
             } else if (tokens.length >= 4 && i === 1 && !tokens[0].sukun && !/[aeiou]$/.test(out)) {
               out += 'a';
             }
@@ -248,6 +261,26 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
 
       export function transliterateVocalized(word: string, dialect: DialectProfile, options: TransliterateOptions): string {
         const clean = stripDiacritics(word);
+        // Handle definite article الـ + sun-letter assimilation (e.g. السَّهَرُ -> as-saharu, العِيدِ -> al-'eedi)
+        if (clean.startsWith('ال') && clean.length >= 4 && clean !== 'اللي') {
+          let stripCount = 0;
+          let idx = 0;
+          const rawChars = Array.from(word);
+          while (idx < rawChars.length && stripCount < 2) {
+            if (!/[\u064B-\u065F\u0670\u0640]/.test(rawChars[idx])) stripCount++;
+            idx++;
+          }
+          while (idx < rawChars.length && /[\u064B-\u0652]/.test(rawChars[idx])) idx++;
+          const restRaw = rawChars.slice(idx).join('');
+          const firstLetter = clean[2];
+          const artVowel = dialect.article === 'l' ? '' : dialect.article[0];
+          const prefix =
+            options.sunLetters && SUN_LETTERS.has(firstLetter)
+              ? `${artVowel}${mapConsonant(firstLetter, dialect, options, clean.slice(2), 0)}-`
+              : `${dialect.article}-`;
+          return prefix + transliterateVocalized(restRaw, dialect, options).replace(/^([a-z])\1/i, '$1');
+        }
+
         let out = '';
         const chars = Array.from(word);
 
@@ -288,6 +321,11 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           }
           if (ch === 'ي' && !vowel && !shadda && out.endsWith('i')) {
             out = out.slice(0, -1) + 'ee';
+            continue;
+          }
+          // Taa marbuta carrying an explicit vowel is pronounced 't' (e.g. لَيْلَةِ -> laylati)
+          if (ch === 'ة' && vowel) {
+            out += 't' + vowel;
             continue;
           }
 
@@ -369,7 +407,7 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
         }
 
         // Direct للـ (li + al)
-        if (word.startsWith('لل') && word.length >= 4 && !LEXICON[word]) {
+        if (word.startsWith('لل') && word.length >= 4 && !safeOwnGet(LEXICON, word)) {
           const rest = word.slice(2);
           const firstLetter = rest[0];
           if (options.sunLetters && SUN_LETTERS.has(firstLetter)) {
@@ -659,7 +697,7 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
               const shouldInsert =
                 dialect.id === 'maghrebi'
                   ? (i === len - 2 && len >= 3)
-                  : (i === 0 || (i === len - 2 && len === 3) || (len >= 4 && i % 2 === 0 && i < len - 1));
+                  : (i === 0 || (i === len - 2 && (len === 3 || next === 'ك')) || (len >= 4 && i % 2 === 0 && i < len - 1));
               if (shouldInsert) {
                 if (dialect.id === 'iraqi' && len === 3 && i === 1) {
                   out += 'u';
@@ -818,11 +856,6 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           } else if (cleanCore === 'ويا' && /^(عيني|قلبي|روحي|سيدي|حبيبي|ليلي|حياتي|عمري)$/.test(nextClean)) {
             latin = dialect.id === 'egyptian' ? 'we ya' : 'wa ya';
             cur.tags.add('نداء');
-          } else if (options.nahwVocative && /^يال.{2,}$/.test(cleanCore)) {
-            const restAr = 'ا' + cleanCore.slice(2);
-            const restLat = lookupLexicon(restAr, dialect, options) || transliterateMorphological(restAr, dialect, options, ctx);
-            latin = 'Ya ' + restLat.replace(/^([a-z]+-)([a-z])/i, (_, pre, c) => pre + c.toUpperCase());
-            cur.tags.add('نداء');
           } else if (isVocativeTarget && safeOwnGet(VOCATIVE_PROPER_MAP, cleanCore)) {
             latin = safeOwnGet(VOCATIVE_PROPER_MAP, cleanCore)!;
             cur.tags.add('نداء');
@@ -835,9 +868,9 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
             }
           }
 
-          // Re-apply sustained sung vowel elongation if present in source Arabic
+          // Re-apply sustained sung vowel elongation on the LAST matching vowel cluster
           if (stretchVowel && stretchExtra > 0) {
-            const re = new RegExp(stretchVowel + '+', 'i');
+            const re = new RegExp(`(${stretchVowel}+)(?=[^${stretchVowel}]*$)`, 'i');
             if (re.test(latin)) {
               latin = latin.replace(re, (m) => m + stretchVowel.repeat(stretchExtra));
             }

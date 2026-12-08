@@ -489,4 +489,5 @@ export const LEXICON: Record<string, LexiconEntry> = {
         'حنيت': 'hanneet',
         'دخلت': { default: 'dakhalat', egyptian: 'dakhalet', levantine: 'dakhalet' },
         'لعبت': { default: "la'ebat", egyptian: "le'bet", levantine: "le'bet" },
+        'مني': { default: 'minni', egyptian: 'menni', levantine: 'menni' },
       };
