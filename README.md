@@ -55,7 +55,7 @@ Auto-detected from the track script or selectable manually, exporting the matchi
 Requires **Node.js ≥ 24** and **pnpm ≥ 10**.
 
 ```bash
-git clone https://github.com/yaseenabouasy/nutq.git
+git clone --recurse-submodules https://github.com/yaseenabouasy/nutq.git
 cd nutq
 pnpm install
 pnpm dev
@@ -96,14 +96,9 @@ nutq/
 
 ---
 
-## Roadmap
-
-See [100_parsing_transliteration_improvements_for_nutq.md](100_parsing_transliteration_improvements_for_nutq.md) for the full 100-item parsing, phonology, dialect, and editing UX roadmap. Core milestones already shipped include multi-format TTML/LRC/ELRC/SRT import & export, broken-namespace recovery, bilingual `<transliterations>` coexistence, sung vowel elongation, Nahw context (Vocative, Idafa, Sun Letters), 4 romanization styles, local audio sync with YourLyrics preview, keyboard-driven review, and undo/redo history.
-
----
-
 ## Credits & License
 
+- **Live App:** [yaseenabouasy.github.io/nutq](https://yaseenabouasy.github.io/nutq/)
 - **Repository:** [github.com/yaseenabouasy/nutq](https://github.com/yaseenabouasy/nutq)
 - **Author:** Copyright © 2026 Yaseen Abou'asy
 - **License:** [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)
