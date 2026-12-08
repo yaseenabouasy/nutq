@@ -351,8 +351,11 @@ export const LEXICON: Record<string, LexiconEntry> = {
         'أتوب': 'atoob',
         'حن': 'hann',
         'مال': 'mal',
-        'أنساك': { default: 'ansak', maghrebi: 'nensak' },
-        'انساك': { default: 'ansak', maghrebi: 'nensak' },
+
+        'إنساك': { default: 'ensak', khaleeji: 'insak', iraqi: 'insak', maghrebi: 'nensak', fusha: 'ansak' },
+        'انساك': { default: 'ensak', khaleeji: 'insak', iraqi: 'insak', maghrebi: 'nensak', fusha: 'ansak' },
+        'أنساك': { default: 'ansak', levantine: 'ensak', egyptian: 'ensak', maghrebi: 'nensak' },
+        'معقول': { default: "ma'ool", khaleeji: "ma'gool", iraqi: "ma'gool", maghrebi: "ma'qoul", fusha: "ma'qool" },
         'إنسى': 'ensa',
         'انسى': 'ensa',
         'هتغلى': 'hatighla',

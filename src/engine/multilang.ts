@@ -784,3 +784,107 @@ export function transliterateMultilangWord(
   }
   return res;
 }
+
+const SENTENCE_END_RE = /[.!?؟。！？]["'”’)\]]*$/;
+
+/**
+ * Context-aware line-level multi-language romanizer.
+ * - Chinese: passes the full line to `pinyin-pro` so polyphonic characters (多音字)
+ *   disambiguate from phrase context, then aligns back to each word token.
+ * - Japanese: resolves standalone particles (は→wa, へ→e, を→o) from neighboring context.
+ * - All languages: applies sentence-boundary capitalization after terminal punctuation.
+ */
+export function transliterateMultilangLine(
+  words: string[],
+  preferred: LanguageId,
+  trackLang: ResolvedLanguageId,
+  style: RomanizationStyle,
+): Array<{ latin: string; lang: ResolvedLanguageId | 'latin' }> {
+  const langs = words.map((w) => detectWordLanguage(w, preferred, trackLang));
+
+  // Pre-compute full-line Chinese pinyin with phrase context when zh tokens are present
+  let zhWordOutputs: string[] | null = null;
+  if (langs.some((l) => l === 'zh')) {
+    const toneType = style === 'academic' ? 'symbol' : 'none';
+    const zhTokens: string[] = [];
+    const wordCharCounts: number[] = [];
+    const normWords = words.map((w) => normalizeMultilangPunctuation(sanitizeInvisibleUnicode(w)));
+
+    for (let i = 0; i < normWords.length; i++) {
+      if (langs[i] === 'zh') {
+        const chars = Array.from(normWords[i]);
+        wordCharCounts.push(chars.length);
+        zhTokens.push(normWords[i]);
+      } else {
+        wordCharCounts.push(0);
+      }
+    }
+
+    const fullZh = zhTokens.join('');
+    if (fullZh) {
+      try {
+        const fullArr = pinyin(fullZh, {
+          toneType,
+          type: 'array',
+          nonZh: 'consecutive',
+        });
+        // Map pinyin syllables back per character count when lengths align cleanly
+        if (Array.isArray(fullArr) && fullArr.length === Array.from(fullZh).length) {
+          zhWordOutputs = [];
+          let cursor = 0;
+          for (let i = 0; i < normWords.length; i++) {
+            const count = wordCharCounts[i];
+            if (count > 0) {
+              const slice = fullArr.slice(cursor, cursor + count);
+              cursor += count;
+              zhWordOutputs.push(
+                slice
+                  .join(' ')
+                  .replace(/\s+([,.;:!?])/g, '$1')
+                  .replace(/\s+/g, ' ')
+                  .trim(),
+              );
+            } else {
+              zhWordOutputs.push('');
+            }
+          }
+        }
+      } catch {
+        zhWordOutputs = null;
+      }
+    }
+  }
+
+  return words.map((rawWord, idx) => {
+    const lang = langs[idx];
+    const prevRaw = idx > 0 ? words[idx - 1] : '';
+    const isSentenceStart = idx === 0 || SENTENCE_END_RE.test(prevRaw.trim());
+
+    if (lang === 'latin' || lang === 'ar') {
+      return { latin: rawWord, lang };
+    }
+
+    // Context-aware Japanese standalone particles
+    if (lang === 'ja') {
+      const trimmed = sanitizeInvisibleUnicode(rawWord).trim();
+      if (idx > 0 && !isSentenceStart) {
+        if (trimmed === 'は') return { latin: 'wa', lang };
+        if (trimmed === 'へ') return { latin: 'e', lang };
+        if (trimmed === 'を') return { latin: 'o', lang };
+      }
+    }
+
+    // Use full-line contextual Chinese pinyin if aligned
+    if (lang === 'zh' && zhWordOutputs && zhWordOutputs[idx]) {
+      let out = zhWordOutputs[idx];
+      if (style === 'clean') out = out.replace(/['’`]/g, '');
+      if (isSentenceStart && out) out = capitalizeFirst(out);
+      return { latin: out, lang };
+    }
+
+    return {
+      latin: transliterateMultilangWord(rawWord, lang, style, isSentenceStart),
+      lang,
+    };
+  });
+}

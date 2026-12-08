@@ -33,7 +33,7 @@ import {
   normalizeArabicPunctuation,
   convertArabicIndicDigits,
 } from './utils.ts';
-import { detectWordLanguage, hasNonLatinScript, transliterateMultilangWord } from './multilang.ts';
+import { hasNonLatinScript, transliterateMultilangLine } from './multilang.ts';
 import type {
   DialectProfile,
   ProcessedWord,
@@ -115,6 +115,95 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
         const baseLetters = stripDiacritics(word).replace(/[^ء-يٱپچڤگ]/g, '');
         if (baseLetters.length <= 2) return vowelMarks.length >= 1;
         return vowelMarks.length >= 2 || vowelMarks.length / baseLetters.length >= 0.4;
+      }
+
+      /**
+       * True when a word carries at least one explicit short-vowel mark (fatha/kasra/damma/tanween)
+       * but isn't fully vocalized (e.g. حُبّ, عِلم, عَلم, شِعر, شَعر, مِن, مَن).
+       */
+      export function hasPartialVowelTashkeel(word: string): boolean {
+        return /[\u064B-\u0650]/.test(word) && !hasExplicitHarakat(word);
+      }
+
+      /**
+       * Hybrid vocalizer for partially diacritized Arabic words:
+       * honors every explicit fatha/kasra/damma/tanween/shadda/sukun written by the author,
+       * and supplies natural dialect short vowels on unmarked consonants so unwritten vowels
+       * are never dropped.
+       */
+      export function transliteratePartialTashkeel(
+        word: string,
+        dialect: DialectProfile,
+        options: TransliterateOptions,
+      ): string {
+        const clean = stripDiacritics(word);
+        const chars = Array.from(word);
+        const tokens: Array<{ ch: string; shadda: boolean; vowel: string | null; sukun: boolean }> = [];
+
+        for (let i = 0; i < chars.length; i++) {
+          const ch = chars[i];
+          if (/[\u064B-\u0652]/.test(ch)) continue;
+          let shadda = false;
+          let vowel: string | null = null;
+          let sukun = false;
+          let j = i + 1;
+          while (j < chars.length && /[\u064B-\u0652]/.test(chars[j])) {
+            const d = chars[j];
+            if (d === '\u0651') shadda = true;
+            else if (d === '\u064E') vowel = 'a';
+            else if (d === '\u064F') vowel = 'u';
+            else if (d === '\u0650') vowel = 'i';
+            else if (d === '\u064B') vowel = 'an';
+            else if (d === '\u064C') vowel = 'un';
+            else if (d === '\u064D') vowel = 'in';
+            else if (d === '\u0652') sukun = true;
+            j++;
+          }
+          tokens.push({ ch, shadda, vowel, sukun });
+        }
+
+        let out = '';
+        for (let i = 0; i < tokens.length; i++) {
+          const { ch, shadda, vowel, sukun } = tokens[i];
+          const isLast = i === tokens.length - 1;
+          const next = !isLast ? tokens[i + 1] : null;
+
+          if (ch === 'ا' && isLast && out.endsWith('an')) continue;
+          if (ch === 'ا' && i > 0) {
+            if (!out.endsWith('a')) out += 'a';
+            continue;
+          }
+          if (ch === 'و' && !vowel && !shadda && !sukun && i > 0) {
+            if (out.endsWith('u')) {
+              out = out.slice(0, -1) + 'oo';
+            } else if (!/[aeiou]$/.test(out)) {
+              out += 'oo';
+            }
+            continue;
+          }
+          if (ch === 'ي' && !vowel && !shadda && !sukun && i > 0) {
+            if (out.endsWith('i')) {
+              out = out.slice(0, -1) + 'ee';
+            } else if (!/[aeiou]$/.test(out)) {
+              out += isLast ? 'i' : 'ee';
+            }
+            continue;
+          }
+
+          const mapped = mapConsonant(ch, dialect, options, clean, i);
+          out += shadda ? mapped + mapped : mapped;
+
+          if (vowel !== null) {
+            out += vowel;
+          } else if (!sukun && !isLast && next && !'اوىة'.includes(ch) && !'اوي'.includes(next.ch)) {
+            if (tokens.length >= 3 && i === 0) {
+              out += dialect.shortDefault;
+            } else if (tokens.length >= 4 && i === 1 && !tokens[0].sukun && !/[aeiou]$/.test(out)) {
+              out += 'a';
+            }
+          }
+        }
+        return out;
       }
 
       export function transliterateVocalized(word: string, dialect: DialectProfile, options: TransliterateOptions): string {
@@ -524,6 +613,14 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           ? options.language
           : (options.resolvedLanguage || 'ar');
 
+        // Pre-compute context-aware multi-language romanization for non-Arabic tokens in this line
+        const multilangLine = transliterateMultilangLine(
+          results.map((w) => w.arabic),
+          options.language,
+          trackLang,
+          options.style,
+        );
+
         // Pass 1: Multi-word grammatical expressions (ما شاء الله، عبد الله، على طول...)
         for (let i = 0; i < results.length; i++) {
           for (const expr of MULTIWORD_EXPRESSIONS) {
@@ -562,10 +659,10 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
               continue;
             }
             if (hasNonLatinScript(cur.arabic)) {
-              const wordLang = detectWordLanguage(cur.arabic, options.language, trackLang);
-              if (wordLang !== 'latin' && wordLang !== 'ar') {
-                cur.latin = transliterateMultilangWord(cur.arabic, wordLang, options.style, i === 0);
-                cur.tags.add(wordLang.toUpperCase());
+              const ml = multilangLine[i];
+              if (ml && ml.lang !== 'latin' && ml.lang !== 'ar') {
+                cur.latin = ml.latin;
+                cur.tags.add(ml.lang.toUpperCase());
                 continue;
               }
             }
@@ -613,8 +710,26 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           };
 
           let latin = '';
+          const hasFullVowel = hasExplicitHarakat(coreAr);
+          const hasPartialVowel = hasPartialVowelTashkeel(coreAr);
 
-          if (options.nahwVocative && /^يال.{2,}$/.test(cleanCore)) {
+          if (hasFullVowel) {
+            latin = transliterateVocalized(coreAr, dialect, options);
+            cur.tags.add('تشكيل');
+          } else if (hasPartialVowel) {
+            latin = transliteratePartialTashkeel(coreAr, dialect, options);
+            cur.tags.add('تشكيل');
+          } else if (cleanCore === 'من' && nextClean) {
+            // Line-context homograph: من + verb ("who/whoever") vs من + noun/article ("from")
+            const verbAfterMin =
+              /^(قال|راح|جاء|جا|جه|كان|شاف|سمع|عاش|مات|حب|نسي|مشى|دار|صار|ي[ء-ي]{2,}|ت[ء-ي]{2,})/.test(nextClean) &&
+              !isDefiniteArabic(nextClean);
+            if (verbAfterMin) {
+              latin = dialect.id === 'khaleeji' || dialect.id === 'iraqi' || dialect.id === 'fusha' ? 'man' : 'men';
+            } else {
+              latin = lookupLexicon(coreAr, dialect, options) || 'min';
+            }
+          } else if (options.nahwVocative && /^يال.{2,}$/.test(cleanCore)) {
             const restAr = 'ا' + cleanCore.slice(2);
             const restLat = lookupLexicon(restAr, dialect, options) || transliterateMorphological(restAr, dialect, options, ctx);
             latin = 'Ya ' + restLat.replace(/^([a-z]+-)([a-z])/i, (_, pre, c) => pre + c.toUpperCase());
@@ -654,8 +769,9 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
             cur.tags.add('إضافة');
           }
 
-          // Capitalize first word of the line (standard Apple Music lyric style)
-          if (i === 0) {
+          // Capitalize first word of the line or after sentence-ending punctuation
+          const prevRawToken = i > 0 ? results[i - 1].arabic.trim() : '';
+          if (i === 0 || /[.!?؟]["'”’)\]]*$/.test(prevRawToken)) {
             latin = capitalizeFirst(latin);
           }
 
@@ -681,6 +797,8 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
        */
       export function applyRomanizationStyle(latin: string, cleanAr: string, style: RomanizationStyle | 'standard'): string {
         if (!latin) return latin;
+
+        latin = latin.replace(/'{2,}/g, "'");
 
         if (style === 'apple' || style === 'standard') {
           // Apple Music house-style: clean straight apostrophe, natural hyphenation

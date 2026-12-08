@@ -551,6 +551,18 @@ function loadTTMLString(xmlStr: string, fileName = 'lyrics.ttml'): boolean {
         ? detectTrackLanguage(lineTexts)
         : (state.options.language as ResolvedLanguageId);
 
+    // Auto-select Arabic dialect from <tt xml:lang="ar-XX"> when declared (e.g. Apple Music ar-EG)
+    if (state.resolvedLanguage === 'ar') {
+      const langMatch = parsed.rawXml.match(/<tt\b[^>]*\bxml:lang=["']([^"']+)["']/i);
+      const tag = langMatch ? langMatch[1].toLowerCase() : '';
+      if (tag === 'ar-eg') state.dialect = 'egyptian';
+      else if (/^ar-(lb|sy|jo|ps)$/.test(tag)) state.dialect = 'levantine';
+      else if (/^ar-(sa|ae|kw|qa|bh|om)$/.test(tag)) state.dialect = 'khaleeji';
+      else if (tag === 'ar-iq') state.dialect = 'iraqi';
+      else if (/^ar-(ma|dz|tn|ly)$/.test(tag)) state.dialect = 'maghrebi';
+      renderDialectPicker();
+    }
+
     els.parseErrorEmpty?.classList.add('hidden');
     els.parseErrorSource?.classList.add('hidden');
     if (els.sourceXmlArea) els.sourceXmlArea.value = parsed.rawXml;
