@@ -52,6 +52,22 @@ function safeOwnGet<T>(record: Record<string, T> | undefined, key: string): T | 
   if (!record || !key) return undefined;
   return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
 }
+
+const NON_IDAFA_HEADS = new Set(['فجأة', 'فجاه', 'مرة', 'مره', 'بسرعة', 'بسرعه', 'حاجة', 'حاجه']);
+
+function extractShaddaIndices(rawWord: string): Set<number> {
+  const indices = new Set<number>();
+  const chars = Array.from(rawWord);
+  let baseIdx = -1;
+  for (const ch of chars) {
+    if (ch === '\u0651') {
+      if (baseIdx >= 0) indices.add(baseIdx);
+    } else if (!/[\u064B-\u065F\u0670\u0640]/.test(ch)) {
+      baseIdx++;
+    }
+  }
+  return indices;
+}
       /* =====================================================================
 PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
        * ===================================================================== */
@@ -366,9 +382,14 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
             };
             return cMap[c] + restLex;
           }
+          // Peel conjunction و before verb/word starting with أ/إ/ا or common prefixes (e.g. واشكيله، واشرح، وطلتها)
+          if (c === 'و' && word.length >= 4 && (/^[أإا]/.test(rest) || rest.endsWith('ها') || rest.endsWith('له'))) {
+            const wPrefix = dialect.id === 'egyptian' ? 'we ' : (dialect.id === 'khaleeji' || dialect.id === 'fusha' ? 'wa ' : 'w ');
+            return wPrefix + transliterateMorphological(rest, dialect, options, context);
+          }
         }
 
-        return stemToLatin(word, dialect, options, context);
+        return stemToLatin(word, dialect, options, context, extractShaddaIndices(rawWord));
       }
 
       export function lookupLexicon(word: string, dialect: DialectProfile, options: TransliterateOptions): string | null {
@@ -420,10 +441,24 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
       /**
        * Core stem transliterator with Arabic morphological wazn & dialect-suffix awareness.
        */
-      export function stemToLatin(word: string, dialect: DialectProfile, options: TransliterateOptions, context: MorphContext): string {
+      export function stemToLatin(
+        word: string,
+        dialect: DialectProfile,
+        options: TransliterateOptions,
+        context: MorphContext,
+        shaddaIndices?: Set<number>,
+      ): string {
         const chars = Array.from(word);
         const len = chars.length;
         const sfx = dialect.suffixes || { ak: 'ak', hom: 'hom', kom: 'kom', ha: 'ha', na: 'na', i: 'i' };
+
+        // Indirect-object suffix -له ("to him"): بحكيله -> bahkeeloh / bahkeelo / bahkeelah
+        if (len >= 5 && word.endsWith('له')) {
+          const stem = word.slice(0, -2);
+          const loSuffix = dialect.id === 'egyptian' ? 'loh' : (dialect.id === 'levantine' ? 'lo' : 'lah');
+          const stemLat = lookupOrStem(stem, dialect, options, context);
+          return stemLat.replace(/i$/i, 'ee') + loSuffix;
+        }
 
         // Egyptian / Levantine / Maghrebi ma-...-sh negation suffix (e.g. مبحبش، معرفش، مقدرش)
         if (
@@ -469,8 +504,11 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
               if (sp.re.source.endsWith('ه$') && /[aeiou]$/i.test(joined)) {
                 return joined + 'h';
               }
-              if (base.endsWith('ة') || LEXICON[base + 'ة']) {
+              if (sp.out !== 'at' && (base.endsWith('ة') || safeOwnGet(LEXICON, base + 'ة'))) {
                 joined = joined.replace(/[ae]h?$/, '') + 't';
+              }
+              if (sp.out === 'at' && /[ae]h?$/.test(joined)) {
+                joined = joined.replace(/[ae]h?$/, '');
               }
               if (/^[aeio]/.test(sp.out) && /[aei]$/.test(joined)) {
                 joined = joined.slice(0, -1);
@@ -507,6 +545,14 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           return `${c1}a${c2}ee${c3}`;
         }
 
+        // Pattern: فاعلة / فاعله (C1aC2C3a) e.g. خارجة/خارجه، عايشة، فاكرة
+        if (len === 5 && chars[1] === 'ا' && (chars[4] === 'ة' || chars[4] === 'ه') && !'اوي'.includes(chars[0])) {
+          const c1 = mapConsonant(chars[0], dialect, options, word, 0);
+          const c2 = mapConsonant(chars[2], dialect, options, word, 2);
+          const c3 = mapConsonant(chars[3], dialect, options, word, 3);
+          return `${c1}a${c2}${c3}${dialect.taaMarbuta}`;
+        }
+
         // Pattern: فاعل (C1aaC2eC3) e.g. ساهر، عاشق، عابر، شاعر
         if (len === 4 && chars[1] === 'ا' && !'اوي'.includes(chars[0])) {
           const c1 = mapConsonant(chars[0], dialect, options, word, 0);
@@ -536,6 +582,7 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
             if (i === 0) out += dialect.id === 'maghrebi' ? 'w' : 'wa';
             else if (i === len - 1) out += 'o';
             else if (next === 'ا' && i === len - 2) { out += 'oo'; i++; }
+            else if (next === 'ى' || next === 'ة' || next === 'ا') out += 'w';
             else out += 'oo';
             continue;
           }
@@ -563,7 +610,7 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           }
 
           const mapped = mapConsonant(ch, dialect, options, word, i);
-          out += mapped;
+          out += shaddaIndices && shaddaIndices.has(i) ? mapped + mapped : mapped;
 
           // Insert natural short vowel between consecutive consonants where Arabic phonology expects one
           const isLongNext = next === 'ا' || next === 'و' || next === 'ي' || next === 'ى' || next === 'ة';
@@ -696,10 +743,11 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           const isVocativeTarget = options.nahwVocative && VOCATIVE_PARTICLES.has(prevClean);
           const isVocativeParticle = options.nahwVocative && VOCATIVE_PARTICLES.has(cleanCore) && i < results.length - 1;
 
-          // Check Idafa (الإضافة): indefinite head ending in ة (never prefixed with الـ) + valid مضاف إليه
+          // Check Idafa (الإضافة): indefinite head ending in ة (never prefixed with الـ or adverb) + valid مضاف إليه
           const isIdafaHead =
             options.nahwIdafa &&
             cleanCore.endsWith('ة') &&
+            !NON_IDAFA_HEADS.has(cleanCore) &&
             !isDefiniteArabic(cleanCore) &&
             isValidIdafaModifier(nextClean);
 
