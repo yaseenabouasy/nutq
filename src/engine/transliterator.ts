@@ -153,6 +153,25 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
         options: TransliterateOptions,
       ): string {
         const clean = stripDiacritics(word);
+        // Handle definite article الـ + sun letters before vocalizing stem (e.g. الرِّق -> er-ri')
+        if (clean.startsWith('ال') && clean.length >= 4 && clean !== 'اللي') {
+          let stripCount = 0;
+          let idx = 0;
+          const rawChars = Array.from(word);
+          while (idx < rawChars.length && stripCount < 2) {
+            if (!/[\u064B-\u065F\u0670\u0640]/.test(rawChars[idx])) stripCount++;
+            idx++;
+          }
+          while (idx < rawChars.length && /[\u064B-\u0652]/.test(rawChars[idx])) idx++;
+          const restRaw = rawChars.slice(idx).join('');
+          const firstLetter = clean[2];
+          const artVowel = dialect.article === 'l' ? '' : dialect.article[0];
+          const prefix =
+            options.sunLetters && SUN_LETTERS.has(firstLetter)
+              ? `${artVowel}${mapConsonant(firstLetter, dialect, options, clean.slice(2), 0)}-`
+              : `${dialect.article}-`;
+          return prefix + transliteratePartialTashkeel(restRaw, dialect, options).replace(/^([a-z])\1/i, '$1');
+        }
         const chars = Array.from(word);
         const tokens: Array<{ ch: string; shadda: boolean; vowel: string | null; sukun: boolean }> = [];
 
@@ -332,10 +351,12 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           if (options.sunLetters && SUN_LETTERS.has(firstLetter)) {
             const sunC = mapConsonant(firstLetter, dialect, options, rest, 0);
             const artVowel = dialect.article === 'l' ? '' : dialect.article[0];
-            prefixOut = `${cliticPrefix}${artVowel}${sunC}-`;
+            const v = cliticPrefix.endsWith(artVowel) ? '' : artVowel;
+            prefixOut = `${cliticPrefix}${v}${sunC}-`;
             matchedSun = true;
           } else {
-            prefixOut = `${cliticPrefix}${dialect.article}-`;
+            const art = cliticPrefix.endsWith(dialect.article[0]) ? dialect.article.slice(1) : dialect.article;
+            prefixOut = `${cliticPrefix}${art}-`;
           }
           if (matchedSun && context) context.tags.add('شمسية');
           const stemRes = lookupOrStem(rest, dialect, options, context);
@@ -587,7 +608,7 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           if (ch === 'و') {
             if (i === 0) out += dialect.id === 'maghrebi' ? 'w' : 'wa';
             else if (i === len - 1) out += 'o';
-            else if (next === 'ا' && i === len - 2) { out += 'oo'; i++; }
+            else if (next === 'ا' && i === len - 2 && len >= 4) { out += 'oo'; i++; }
             else if (next === 'ى' || next === 'ة' || next === 'ا') out += 'w';
             else out += 'oo';
             continue;

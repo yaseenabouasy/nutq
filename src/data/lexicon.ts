@@ -485,4 +485,8 @@ export const LEXICON: Record<string, LexiconEntry> = {
         'قلوب': { default: 'guloob', egyptian: "'oloob", levantine: "'oloob", fusha: 'quloob' },
         'روحلها': 'rohlaha',
         'قولتلها': { default: "'oltelha", khaleeji: 'giltlaha', iraqi: 'giltilha' },
+        'جوا': { default: 'gowwa', levantine: 'jowwa', khaleeji: 'jowwa', iraqi: 'jowwa' },
+        'حنيت': 'hanneet',
+        'دخلت': { default: 'dakhalat', egyptian: 'dakhalet', levantine: 'dakhalet' },
+        'لعبت': { default: "la'ebat", egyptian: "le'bet", levantine: "le'bet" },
       };
