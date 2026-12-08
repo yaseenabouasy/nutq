@@ -459,6 +459,12 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           const stemLat = lookupOrStem(stem, dialect, options, context);
           return stemLat.replace(/i$/i, 'ee') + loSuffix;
         }
+        // Indirect-object suffix -لها ("to her"): قولتلها / روحلها
+        if (len >= 6 && word.endsWith('لها')) {
+          const stem = word.slice(0, -3);
+          const stemLat = lookupOrStem(stem, dialect, options, context);
+          return stemLat + (/[aeiou]$/i.test(stemLat) ? 'lha' : 'laha');
+        }
 
         // Egyptian / Levantine / Maghrebi ma-...-sh negation suffix (e.g. مبحبش، معرفش، مقدرش)
         if (
@@ -589,7 +595,11 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           if (ch === 'ي') {
             if (i === 0) out += 'ya';
             else if (i === len - 1) out += 'i';
-            else if (prev === 'ا' || prev === 'و') out += 'y';
+            else if (prev === 'ا' || prev === 'و' || next === 'ا' || next === 'ى' || next === 'ة' || next === 'و') {
+              if (prev && !'اويإأآ'.includes(prev) && !/[aeiou]$/.test(out)) out += 'a';
+              out += 'y';
+            }
+            else if (prev === 'إ') out += 'e';
             else out += 'ee';
             continue;
           }
