@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "deslop-ui": {
+      "commit": "b39c7cc26d10e950cfd6dd7b7ff4eb4f095992cd",
+      "computedHash": "72ac62cf78aea5b2b79d325834f8394b8766a0da1df04f2bc4bcedc17c6240d9",
+      "skillPath": "deslop-ui/SKILL.md",
+      "source": "kmaida/deslop-skills",
+      "sourceType": "github"
+    },
+    "deslop-writing": {
+      "commit": "b39c7cc26d10e950cfd6dd7b7ff4eb4f095992cd",
+      "computedHash": "fb3771c5b21fa5c835633c1387cb27935583e2a03dd3a9e8e03283803ddaf3b2",
+      "skillPath": "deslop-writing/SKILL.md",
+      "source": "kmaida/deslop-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

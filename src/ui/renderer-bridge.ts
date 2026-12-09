@@ -1,6 +1,6 @@
 /*
- * Nutq — YourLyrics Renderer & Local Audio Sync Bridge (TypeScript)
- * Connects directly to vendor/yourlyrics (originally LyricsFlow by Nurislam Aibekuly — github.com/nurislamaibekuly)
+ * LyricsFlow TTML Composer — YourLyrics Renderer & Local Audio Sync Bridge (TypeScript)
+ * Connects directly to vendor/yourlyrics (YourLyrics by Nurislam Aibekuly — https://github.com/nurislamaibekuly/yourLyrics/tree/b7a7e20d7f3ce0b37e7d1409d79c51770b6f6308)
  * Copyright (C) 2026 Yaseen Abou'asy
  *
  * This program is free software: you can redistribute it and/or modify
@@ -15,6 +15,7 @@ import {
   type YourLyricsAnnotations,
   type YourLyricsParsedLine,
 } from '../../vendor/yourlyrics/src/renderer/lyrics/index.js';
+import { MeshBackdrop } from '../../vendor/yourlyrics/src/renderer/vendor/amlbg/amlbg.js';
 import type { RendererState } from '../types.ts';
 
 export interface RendererControllerOptions {
@@ -25,7 +26,62 @@ export interface RendererControllerOptions {
   onStateChange?: ((state: RendererState) => void) | null;
 }
 
-export class NutqRendererController {
+const ARABIC_DIACRITICS_RE = /[\u064B-\u065F\u0670\u06D6-\u06ED]/g;
+const ARABIC_LETTER_RE = /[\u0621-\u064A\u0671-\u06D3]/;
+const ARABIC_NON_LEFT_JOIN_RE = /[ءاأإآؤدذرزوةى\u0671]/;
+
+/**
+ * Inject Zero-Width Joiners (ZWJ \u200D) across adjacent same-word Arabic <span> syllables
+ * so YourLyrics / LyricsFlow renders connected cursive Arabic calligraphy while still
+ * animating every syllable span independently.
+ */
+function preserveArabicSyllableJoining(xmlString: string): string {
+  if (!xmlString || !/[\u0600-\u06FF]/.test(xmlString)) return xmlString;
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(xmlString, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length > 0) return xmlString;
+
+    const pEls = Array.from(doc.getElementsByTagName('p'));
+    for (const p of pEls) {
+      const nodes = Array.from(p.childNodes);
+      for (let i = 0; i < nodes.length - 1; i++) {
+        const cur = nodes[i]!;
+        const next = nodes[i + 1]!;
+        // Adjacent <span> elements with NO intervening whitespace text node = same word syllables
+        if (
+          cur.nodeType === 1 &&
+          next.nodeType === 1 &&
+          (cur as Element).localName === 'span' &&
+          (next as Element).localName === 'span'
+        ) {
+          const leftText = cur.textContent ?? '';
+          const rightText = next.textContent ?? '';
+          const leftBase = leftText.replace(ARABIC_DIACRITICS_RE, '').trimEnd();
+          const rightBase = rightText.replace(ARABIC_DIACRITICS_RE, '').trimStart();
+          const lastChar = leftBase.slice(-1);
+          const firstChar = rightBase.slice(0, 1);
+
+          if (
+            lastChar &&
+            firstChar &&
+            ARABIC_LETTER_RE.test(lastChar) &&
+            ARABIC_LETTER_RE.test(firstChar) &&
+            !ARABIC_NON_LEFT_JOIN_RE.test(lastChar)
+          ) {
+            if (!leftText.endsWith('\u200D')) cur.textContent = `${leftText}\u200D`;
+            if (!rightText.startsWith('\u200D')) next.textContent = `\u200D${rightText}`;
+          }
+        }
+      }
+    }
+    return new XMLSerializer().serializeToString(doc);
+  } catch {
+    return xmlString;
+  }
+}
+
+export class LyricsFlowRendererController {
   private stageEl: HTMLElement | null;
   private lyricsRootEl: HTMLElement | null;
   private audioEl: HTMLAudioElement | null;
@@ -33,6 +89,15 @@ export class NutqRendererController {
   private onStateChange: ((state: RendererState) => void) | null;
 
   private lyricsView: LyricsView | null = null;
+  private amlbg: MeshBackdrop | null = null;
+  private amlbgCanvas: HTMLCanvasElement | null = null;
+  private audioCtx: AudioContext | null = null;
+  private mediaSrcNode: MediaElementAudioSourceNode | null = null;
+  private dryGain: GainNode | null = null;
+  private vocalIsoGain: GainNode | null = null;
+  private preservePitch = true;
+  private pitchSemitones = 0;
+  private vocalIsoEnabled = false;
   private hasAudioFile = false;
   private audioObjectUrl: string | null = null;
   private audioFileName = '';
@@ -44,9 +109,12 @@ export class NutqRendererController {
   private rafId = 0;
 
   private showPronunciation = true;
+  private showTranslation = true;
   private swapPronunciation = false;
   private lastXml = '';
   private parsedLines: YourLyricsParsedLine[] = [];
+  private coverImageUrl = '';
+  private playbackRate = 1.0;
 
   constructor({
     stageEl,
@@ -61,8 +129,38 @@ export class NutqRendererController {
     this.onTimeUpdate = onTimeUpdate;
     this.onStateChange = onStateChange;
 
+    this._initAmlbg();
     this._initLyricsView();
     this._bindAudioEvents();
+  }
+
+  private _initAmlbg(): void {
+    if (!this.stageEl || this.amlbg) return;
+    try {
+      this.stageEl.style.position = 'relative';
+      this.stageEl.style.overflow = 'hidden';
+      const canvas = document.createElement('canvas');
+      canvas.setAttribute('aria-hidden', 'true');
+      canvas.style.position = 'absolute';
+      canvas.style.inset = '0';
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
+      canvas.style.pointerEvents = 'none';
+      canvas.style.zIndex = '0';
+      this.stageEl.insertBefore(canvas, this.stageEl.firstChild);
+      if (this.lyricsRootEl) {
+        this.lyricsRootEl.style.position = 'relative';
+        this.lyricsRootEl.style.zIndex = '1';
+      }
+      this.amlbgCanvas = canvas;
+      this.amlbg = new MeshBackdrop(canvas, { isBehindLyrics: true, seed: 'lyricsflow' });
+      this.amlbg.play();
+    } catch (err) {
+      console.warn('[LyricsFlowRenderer] AMLBG WebGL2 backdrop unavailable:', err);
+      this.amlbgCanvas?.remove();
+      this.amlbgCanvas = null;
+      this.amlbg = null;
+    }
   }
 
   private _initLyricsView(): void {
@@ -168,17 +266,22 @@ export class NutqRendererController {
   private _buildAnnotations(): YourLyricsAnnotations {
     const pronunciations: string[] = [];
     const pronunciationWords: unknown[][] = [];
+    const translations: string[] = [];
     for (const line of this.parsedLines) {
       if (!line || line.isCredit) continue;
       pronunciations.push(typeof line.ttmlPronunciation === 'string' ? line.ttmlPronunciation : '');
       pronunciationWords.push(Array.isArray(line.ttmlPronunciationWords) ? line.ttmlPronunciationWords : []);
+      const tr = (line as unknown as { ttmlTranslation?: string }).ttmlTranslation;
+      translations.push(typeof tr === 'string' ? tr : '');
     }
     return {
       pronunciations,
       pronunciationWords,
+      translations,
       hasPronunciation: pronunciations.some(Boolean),
+      hasTranslation: translations.some(Boolean),
       fromTtmlPronunciation: true,
-    };
+    } as YourLyricsAnnotations;
   }
 
   loadTTML(xmlString: string): void {
@@ -186,19 +289,20 @@ export class NutqRendererController {
     if (!this.lyricsView || !this.lastXml.trim()) return;
 
     try {
-      const parsed = parseTtml(this.lastXml);
+      const shapedXml = preserveArabicSyllableJoining(this.lastXml);
+      const parsed = parseTtml(shapedXml);
       this.parsedLines = Array.isArray(parsed) ? parsed : [];
       this._recomputeFallbackDuration();
       this.lyricsView.setLyrics(this.parsedLines, this.position, this.duration, this.playing);
       this.lyricsView.setAnnotations(this._buildAnnotations(), {
         showPronunciation: this.showPronunciation,
-        showTranslation: false,
+        showTranslation: this.showTranslation,
         swapPronunciation: this.swapPronunciation,
       });
       this.lyricsView.update(this.position, this.duration, this.playing);
       this._emitState();
     } catch (err) {
-      console.warn('[NutqRenderer] Failed to parse TTML for YourLyrics:', err);
+      console.warn('[LyricsFlowRenderer] Failed to parse TTML for YourLyrics:', err);
     }
   }
 
@@ -215,6 +319,148 @@ export class NutqRendererController {
     this.duration = Math.max(maxEnd + 2, 10);
   }
 
+  setShowTranslation(enabled: boolean): void {
+    this.showTranslation = Boolean(enabled);
+    if (this.lyricsView) {
+      this.lyricsView.setAnnotations(this._buildAnnotations(), {
+        showPronunciation: this.showPronunciation,
+        showTranslation: this.showTranslation,
+        swapPronunciation: this.swapPronunciation,
+      });
+    }
+    this._emitState();
+  }
+
+  setCoverBackdrop(dataUrl: string, seed = 'lyricsflow'): void {
+    this.coverImageUrl = dataUrl || '';
+    if (this.amlbg) {
+      if (this.coverImageUrl) {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          try {
+            this.amlbg?.setCover(img, seed);
+          } catch {
+            // Fallback to CSS gradient if texture upload fails
+          }
+        };
+        img.src = this.coverImageUrl;
+      } else {
+        try {
+          this.amlbg.setCover(null, seed);
+        } catch {
+          // Ignore
+        }
+      }
+      return;
+    }
+    if (!this.stageEl) return;
+    if (this.coverImageUrl) {
+      this.stageEl.style.backgroundImage = `radial-gradient(circle at 20% 20%, rgba(180,83,9,0.28), transparent 60%), linear-gradient(180deg, rgba(14,14,18,0.72), rgba(10,10,14,0.88)), url("${this.coverImageUrl}")`;
+      this.stageEl.style.backgroundSize = 'cover';
+      this.stageEl.style.backgroundPosition = 'center';
+    } else {
+      this.stageEl.style.backgroundImage = '';
+    }
+  }
+
+  private ensureAudioDspGraph(): void {
+    if (!this.audioEl || this.audioCtx || this.mediaSrcNode) return;
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      const src = ctx.createMediaElementSource(this.audioEl);
+      const dry = ctx.createGain();
+      const isoGain = ctx.createGain();
+
+      // Mid-Side Center Vocal Isolator + Formant Presence Filter (180Hz - 4.6kHz)
+      const splitter = ctx.createChannelSplitter(2);
+      const midSum = ctx.createGain();
+      midSum.gain.value = 0.5;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 180;
+      const presence = ctx.createBiquadFilter();
+      presence.type = 'peaking';
+      presence.frequency.value = 2300;
+      presence.Q.value = 1.1;
+      presence.gain.value = 4.5;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 4600;
+
+      src.connect(dry);
+      dry.connect(ctx.destination);
+
+      src.connect(splitter);
+      splitter.connect(midSum, 0);
+      splitter.connect(midSum, 1);
+      midSum.connect(hp);
+      hp.connect(presence);
+      presence.connect(lp);
+      lp.connect(isoGain);
+      isoGain.connect(ctx.destination);
+
+      dry.gain.value = this.vocalIsoEnabled ? 0 : 1;
+      isoGain.gain.value = this.vocalIsoEnabled ? 1.25 : 0;
+
+      this.audioCtx = ctx;
+      this.mediaSrcNode = src;
+      this.dryGain = dry;
+      this.vocalIsoGain = isoGain;
+    } catch {
+      // Fallback safely if AudioContext or MediaElementAudioSourceNode cannot attach
+    }
+  }
+
+  private applyAudioPitchAndRate(): void {
+    if (!this.audioEl) return;
+    const el = this.audioEl as HTMLAudioElement & {
+      preservesPitch?: boolean;
+      webkitPreservesPitch?: boolean;
+      mozPreservesPitch?: boolean;
+    };
+    const pitchFactor = Math.pow(2, this.pitchSemitones / 12);
+    if (this.pitchSemitones === 0) {
+      el.preservesPitch = this.preservePitch;
+      el.webkitPreservesPitch = this.preservePitch;
+      el.mozPreservesPitch = this.preservePitch;
+      el.playbackRate = this.playbackRate;
+    } else {
+      el.preservesPitch = false;
+      el.webkitPreservesPitch = false;
+      el.mozPreservesPitch = false;
+      el.playbackRate = Math.max(0.25, Math.min(2.5, this.playbackRate * pitchFactor));
+    }
+  }
+
+  setPlaybackRate(rate: number): void {
+    this.playbackRate = Math.max(0.25, Math.min(2.0, rate));
+    this.applyAudioPitchAndRate();
+  }
+
+  setPreservePitch(enabled: boolean): void {
+    this.preservePitch = Boolean(enabled);
+    this.applyAudioPitchAndRate();
+  }
+
+  setPitchSemitones(semitones: number): void {
+    this.pitchSemitones = Math.max(-6, Math.min(6, Number(semitones) || 0));
+    this.applyAudioPitchAndRate();
+  }
+
+  setVocalIsolation(enabled: boolean): void {
+    this.vocalIsoEnabled = Boolean(enabled);
+    this.ensureAudioDspGraph();
+    if (this.audioCtx?.state === 'suspended') {
+      void this.audioCtx.resume();
+    }
+    if (this.dryGain && this.vocalIsoGain) {
+      this.dryGain.gain.value = this.vocalIsoEnabled ? 0 : 1;
+      this.vocalIsoGain.gain.value = this.vocalIsoEnabled ? 1.25 : 0;
+    }
+  }
+
   setShowPronunciation(enabled: boolean): void {
     this.showPronunciation = Boolean(enabled);
     if (!this.showPronunciation) {
@@ -223,7 +469,7 @@ export class NutqRendererController {
     if (this.lyricsView) {
       this.lyricsView.setAnnotations(this._buildAnnotations(), {
         showPronunciation: this.showPronunciation,
-        showTranslation: false,
+        showTranslation: this.showTranslation,
         swapPronunciation: this.swapPronunciation,
       });
     }
@@ -238,7 +484,7 @@ export class NutqRendererController {
     if (this.lyricsView) {
       this.lyricsView.setAnnotations(this._buildAnnotations(), {
         showPronunciation: this.showPronunciation,
-        showTranslation: false,
+        showTranslation: this.showTranslation,
         swapPronunciation: this.swapPronunciation,
       });
     }
@@ -255,7 +501,7 @@ export class NutqRendererController {
       return;
     }
 
-    if (this.parsedLines.length === 0) return;
+    if (this.duration <= 0) this.duration = 180;
 
     this.playing = !this.playing;
     if (this.playing) {
@@ -292,7 +538,7 @@ export class NutqRendererController {
       } else {
         const dt = Math.min(0.1, (now - this.lastFrameTs) / 1000);
         this.lastFrameTs = now;
-        this.position += dt;
+        this.position += dt * this.playbackRate;
         if (this.position >= this.duration) {
           this.position = this.duration;
           this.playing = false;

@@ -1,31 +1,36 @@
-# AGENTS.md — Nutq Engineering Guide
+# AGENTS.md — LyricsFlow TTML Composer Engineering Guide
 
-Instructions for coding agents and contributors working on **Nutq** (`https://github.com/yaseenabouasy/nutq`).
+Instructions for coding agents and contributors working on **LyricsFlow TTML Composer** (`https://tool.trylyricsflow.com/`).
 
 ---
 
 ## Stack & Commands
 
-- **Runtime:** 100% client-side TypeScript + Vite + Tailwind CSS (no backend, no network calls for lyrics/audio processing).
+- **Runtime:** 100% client-side TypeScript + Vite + Tailwind CSS, deployed as a static site on **GitHub Pages** (`tool.trylyricsflow.com`). No backend, no Netlify, no server uploads.
 - **Package manager:** `pnpm` is enforced (`preinstall: npx only-allow pnpm`). Requires Node.js ≥ 24 and pnpm ≥ 10.
-- **Submodule:** `vendor/yourlyrics` is a git submodule (`https://github.com/yaseenabouasy/lyricsflow.git`, original renderer credit: Nurislam Aibekuly). Always clone with `--recurse-submodules` or run `git submodule update --init --recursive`.
+- **Submodule:** `vendor/yourlyrics` is a git submodule of **YourLyrics** by Nurislam Aibekuly (`https://github.com/nurislamaibekuly/yourLyrics/tree/b7a7e20d7f3ce0b37e7d1409d79c51770b6f6308`). Always clone with `--recurse-submodules` or run `git submodule update --init --recursive`.
 
 ```bash
 pnpm install      # Install dependencies
 pnpm dev          # Local dev server (port 3000)
 pnpm typecheck    # Strict TypeScript check (tsc --noEmit)
+pnpm test         # Run Vitest unit & invariant test suite
+pnpm lint         # Run Biome lint & format check
 pnpm build        # Typecheck + production bundle into dist/
 ```
 
-Always run `pnpm typecheck` (or `pnpm build`) after editing TypeScript files.
+Always run `pnpm typecheck` and `pnpm test` (or `pnpm build`) after editing TypeScript files.
 
 ---
 
 ## Architecture Map
 
-- `index.html` — Studio shell, sidebar, workspace tabs (`Lyrics`, `Renderer`, `Output TTML`, `Source XML`), and modals (`wordModal`, `dictModal`, `agentsModal`).
+- `index.html` — Composer shell, metadata/OG/Discord embed (`tool.trylyricsflow.com`), sidebar, workspace tabs (`Lyrics`, `Renderer`, `Output TTML`, `Source XML`), and modals (`wordModal`, `dictModal`, `agentsModal`).
+- `public/` — Custom domain `CNAME` (`tool.trylyricsflow.com`), favicons, PWA icons, `og-image.png`, `manifest.webmanifest`, `sw.js`, `robots.txt`, and `sitemap.xml`.
 - `src/main.ts` — App state, DOM controller, undo/redo stack, keyboard review shortcuts, local audio sync wiring, and modals.
+- `src/lib/index.ts` — Standalone importable TypeScript/ESM library entry exporting transliteration, TTML parsing/serialization, and format conversion utilities.
 - `src/types.ts` — Domain TypeScript interfaces.
+- `src/vendor.d.ts` — Ambient TypeScript declarations for `vendor/yourlyrics`.
 - `src/config/dialects.ts` — 6 Arabic dialect profiles (`khaleeji`, `egyptian`, `levantine`, `iraqi`, `maghrebi`, `fusha`) and Nahw constants.
 - `src/data/lexicon.ts` — Curated dialect-aware Arabic lexicon (no duplicate keys).
 - `src/engine/transliterator.ts` — Arabic morphological/Nahw pipeline + romanization styles (`apple`, `academic`, `clean`, `arabizi`).
@@ -33,8 +38,8 @@ Always run `pnpm typecheck` (or `pnpm build`) after editing TypeScript files.
 - `src/engine/ttml.ts` — Resilient TTML parser, timestamp parser, syllable-span aligner, and XML serializer.
 - `src/engine/formats.ts` — LRC / Enhanced LRC (`<mm:ss.xx>`) / SRT ↔ TTML converters and exporters.
 - `src/engine/utils.ts` — Invisible Unicode/bidi sanitizer, punctuation/digit normalizers, and linguistic predicates.
-- `src/ui/renderer-bridge.ts` — Typed controller bridging `vendor/yourlyrics` (`LyricsView` + `parseTtml`) with local `<audio>` or simulated playback clock.
-- `src/styles/main.css` — Tailwind entrypoint, platform font tokens, fluid modal transitions, and reduced-motion rules.
+- `src/ui/renderer-bridge.ts` — Typed controller bridging `vendor/yourlyrics` (`LyricsView` + `parseTtml`) with local `<audio>` (`.mp3`, `.m4a`, `.flac`, `.wav`, `.ogg`) or simulated playback clock.
+- `src/styles/main.css` & `src/styles/yourlyrics-embed.css` — Tailwind entrypoint, platform font tokens, fluid modal transitions, embedded YourLyrics styling, and reduced-motion rules.
 
 ---
 

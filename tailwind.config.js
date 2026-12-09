@@ -14,6 +14,7 @@ export default {
     extend: {
       fontFamily: {
         sans: ['var(--font-sans)'],
+        serif: ['var(--font-brand-serif)'],
         arabic: ['var(--font-arabic)'],
         mono: ['var(--font-mono)'],
       },

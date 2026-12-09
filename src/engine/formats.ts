@@ -59,7 +59,7 @@ function parseLrcStamp(minStr: string, secStr: string, fracStr?: string): number
   const m = parseInt(minStr, 10) || 0;
   const s = parseInt(secStr, 10) || 0;
   if (!fracStr) return m * 60 + s;
-  const frac = fracStr.length === 2 ? parseInt(fracStr, 10) / 100 : parseInt(fracStr.slice(0, 3), 10) / 1000;
+  const frac = parseInt(fracStr.slice(0, 3).padEnd(3, '0'), 10) / 1000;
   return m * 60 + s + (Number.isFinite(frac) ? frac : 0);
 }
 
@@ -341,4 +341,160 @@ export function exportToSRT(lines: ProcessedLine[]): string {
     );
   });
   return blocks.join('\n\n') + '\n';
+}
+
+function formatVttClock(sec: number): string {
+  const s = Math.max(0, sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const whole = Math.floor(r);
+  const ms = Math.round((r - whole) * 1000);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+}
+
+export function exportToVTT(lines: ProcessedLine[]): string {
+  const blocks: string[] = ['WEBVTT'];
+  lines.forEach((line, idx) => {
+    const startSec = line.beginSec !== null ? line.beginSec : (parseTTMLTimestamp(line.begin) ?? idx * 3);
+    const parsedEnd = line.endSec !== null ? line.endSec : parseTTMLTimestamp(line.end);
+    const endSec = parsedEnd !== null && parsedEnd > startSec ? parsedEnd : startSec + 3;
+    const original = line.words.map((w) => w.arabic).join(' ').trim();
+    const latin = line.words.map((w) => w.spanLatin.join('')).join(' ').trim();
+    blocks.push(`${formatVttClock(startSec)} --> ${formatVttClock(endSec)}\n${original}\n${latin}`);
+  });
+  return `${blocks.join('\n\n')}\n`;
+}
+
+function formatAssClock(sec: number): string {
+  const s = Math.max(0, sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const whole = Math.floor(r);
+  const cs = Math.min(99, Math.round((r - whole) * 100));
+  return `${h}:${String(m).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+/**
+ * Export ASS/SSA Karaoke subtitle script with {\kf} smooth fill tags for Aegisub / FFmpeg burn-in.
+ */
+export function exportToASS(
+  lines: ProcessedLine[],
+  meta: { title?: string; artist?: string } = {},
+): string {
+  const header = [
+    '[Script Info]',
+    `Title: ${meta.title || 'LyricsFlow TTML Composer Export'}`,
+    'ScriptType: v4.00+',
+    'PlayResX: 1920',
+    'PlayResY: 1080',
+    'ScaledBorderAndShadow: yes',
+    '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    'Style: Default,Inter,64,&H00FFFFFF,&H0066AAFF,&H00121214,&H80000000,-1,0,0,0,100,100,0,0,1,2,1,2,40,40,60,1',
+    'Style: Roman,Inter,36,&H00E0E0E0,&H0066AAFF,&H00121214,&H80000000,0,0,0,0,100,100,0,0,1,1.5,0,2,40,40,20,1',
+    '',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+  ];
+
+  const events: string[] = [];
+  lines.forEach((line, idx) => {
+    const startSec = line.beginSec !== null ? line.beginSec : (parseTTMLTimestamp(line.begin) ?? idx * 3);
+    const parsedEnd = line.endSec !== null ? line.endSec : parseTTMLTimestamp(line.end);
+    const endSec = parsedEnd !== null && parsedEnd > startSec ? parsedEnd : startSec + 3;
+
+    const kParts: string[] = [];
+    for (const w of line.words) {
+      if (w.spans.length > 0 && w.spans[0]?.begin) {
+        for (const sp of w.spans) {
+          const b = parseTTMLTimestamp(sp.begin) ?? startSec;
+          const e = parseTTMLTimestamp(sp.end) ?? b + 0.2;
+          const cs = Math.max(1, Math.round((e - b) * 100));
+          kParts.push(`{\\kf${cs}}${sp.arabic}`);
+        }
+      } else {
+        kParts.push(w.arabic);
+      }
+      if (w.trailingSpace) kParts.push(w.trailingSpace);
+    }
+
+    const singer = line.agent || 'v1';
+    events.push(
+      `Dialogue: 0,${formatAssClock(startSec)},${formatAssClock(endSec)},Default,${singer},0,0,0,,${kParts.join('')}`,
+    );
+    const latin = line.words.map((w) => w.spanLatin.join('')).join(' ').trim();
+    if (latin) {
+      events.push(
+        `Dialogue: 0,${formatAssClock(startSec)},${formatAssClock(endSec)},Roman,${singer},0,0,0,,${latin}`,
+      );
+    }
+  });
+
+  return `${[...header, ...events].join('\n')}\n`;
+}
+
+/**
+ * Parse QRC / YRC word-synced Asian karaoke format `[lineMs,durMs]word(startMs,durMs)` into TTML.
+ */
+export function qrcToTTML(raw: string): string {
+  const cleaned = String(raw || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const lines: IntermediateLine[] = [];
+
+  for (const row of cleaned.split('\n')) {
+    const m = row.trim().match(/^\[(\d+),(\d+)\](.*)$/);
+    if (!m) continue;
+    const lineBegin = parseInt(m[1]!, 10) / 1000;
+    const lineDur = parseInt(m[2]!, 10) / 1000;
+    const body = m[3] || '';
+    const spans: { text: string; begin: number; end: number }[] = [];
+    const wordRe = /([^(]+)\((\d+),(\d+)(?:,\d+)?\)/g;
+    let wm: RegExpExecArray | null;
+    while ((wm = wordRe.exec(body)) !== null) {
+      const text = wm[1] || '';
+      const b = parseInt(wm[2]!, 10) / 1000;
+      const d = parseInt(wm[3]!, 10) / 1000;
+      spans.push({ text, begin: b, end: b + Math.max(0.05, d) });
+    }
+    const plain = spans.map((s) => s.text).join('').trim() || body.trim();
+    if (!plain) continue;
+    lines.push({
+      begin: lineBegin,
+      end: lineBegin + Math.max(0.5, lineDur),
+      text: plain,
+      spans,
+    });
+  }
+
+  return buildTTMLFromLines(lines, { hasWordTiming: lines.some((l) => l.spans.length > 0) });
+}
+
+export function exportToJSON(lines: ProcessedLine[], meta: Record<string, unknown> = {}): string {
+  return JSON.stringify(
+    {
+      schema: 'lyricsflow-ttml-composer/v3',
+      metadata: meta,
+      lines: lines.map((l) => ({
+        key: l.key,
+        begin: l.begin,
+        end: l.end,
+        agent: l.agent,
+        songPart: l.songPart || 'Verse',
+        groupId: l.groupId,
+        text: l.plainText,
+        transliteration: l.words.map((w) => w.latin).join(' '),
+        translation: l.translation || '',
+        words: l.words.map((w) => ({
+          text: w.arabic,
+          latin: w.latin,
+          isBg: w.isBg,
+          spans: w.spans,
+        })),
+      })),
+    },
+    null,
+    2,
+  );
 }

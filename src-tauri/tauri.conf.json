@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "LyricsFlow TTML Composer",
+  "version": "3.0.0-alpha.1",
+  "identifier": "com.trylyricsflow.composer",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:3000",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "LyricsFlow TTML Composer",
+        "width": 1360,
+        "height": 860,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "fileAssociations": [
+      {
+        "ext": ["ttml", "lrc", "srt"],
+        "name": "Synced Lyrics File",
+        "description": "TTML / LRC / SRT Lyrics Document"
+      }
+    ]
+  }
+}

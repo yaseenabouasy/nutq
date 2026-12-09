@@ -1,8 +1,8 @@
-# Nutq (نُطْق)
+# LyricsFlow TTML Composer
 
-**Client-side multi-language TTML, LRC, and SRT lyrics transliteration studio with live Apple-style synced preview.**
+**Client-side word-by-word TTML lyrics composer, multi-language transliteration studio, and live YourLyrics previewer.**
 
-Nutq runs 100% locally in your browser — no backend, no uploads, no API keys. Drop a `.ttml`, `.lrc` (standard or Enhanced LRC), or `.srt` file, tune dialect and romanization rules, review line by line with keyboard shortcuts and undo/redo, preview against local audio in the live synced renderer, and export clean Apple Music / AMLL-compatible TTML, LRC, or SRT.
+LyricsFlow TTML Composer runs 100% locally in your browser on **GitHub Pages** (`https://tool.trylyricsflow.com/`) — no backend, no uploads, no API keys required. Drop a `.ttml`, `.lrc` (standard or Enhanced LRC), or `.srt` file, tune dialect and romanization rules, review line by line with keyboard shortcuts and undo/redo, preview against local audio (`.mp3`, `.m4a`, `.flac`, `.wav`, `.ogg`) in the live synced **YourLyrics** renderer, and export clean Apple Music / AMLL-compatible TTML, LRC, or SRT.
 
 ---
 
@@ -29,7 +29,7 @@ Auto-detected from the track script or selectable manually, exporting the matchi
 - **Romanization Styles:** Apple Music House-Style (`'`), Academic (`ALA-LC / DIN`), Clean Sing-Along, and letter-driven Arabizi (`3, 7, 5`).
 - **Format Import & Export:** Import `.ttml`, `.xml`, `.lrc`, Enhanced LRC (`<mm:ss.xx>`), and `.srt`; export Apple Music / AMLL `.ttml`, `.lrc`, or `.srt`.
 - **Syllable-Span Alignment:** Splits transliterated words cleanly across word/syllable `<span>` boundaries without breaking digraphs or leaving orphan apostrophes/hyphens.
-- **Live Synced Preview:** Built-in local audio sync (`.mp3`, `.m4a`, `.flac`, `.wav`, `.ogg`) or simulated clock driving the vendored `YourLyrics` Apple-style animated renderer.
+- **Live Synced Preview:** Built-in local audio sync (`.mp3`, `.m4a`, `.flac`, `.wav`, `.ogg`) or simulated clock driving the vendored **YourLyrics** animated renderer.
 - **Inline Editing, Personal Dictionary & Agents:** Click any word to override pronunciation (single word, all matches, or save to local browser dictionary), restore automatic pronunciation, and manage `ttm:agent` vocalist roles individually or in batches.
 - **Undo / Redo History:** Full undo/redo stack (`Ctrl+Z` / `Ctrl+Y`) across word overrides and agent assignments.
 - **Keyboard-Driven Review:** Step through lines, seek playback, and edit pronunciations without touching the mouse.
@@ -61,37 +61,34 @@ pnpm install
 pnpm dev
 ```
 
-Build and typecheck:
+Verify, test, lint, and build:
 
 ```bash
 pnpm typecheck
+pnpm test
+pnpm lint
 pnpm build
 pnpm preview
 ```
 
 ---
 
-## HTTP API (`/v1/`)
+## Using the Transliteration & TTML Engine as a Module
 
-When deployed on **Netlify** (configured via `netlify.toml` and `netlify/functions/v1.ts`), both the web studio (`/`) and the `/v1/` REST API are served on the same domain:
+To reuse the multi-language transliteration, TTML parser/serializer, or LRC/SRT converters programmatically in your own TypeScript/JavaScript project, import directly from `src/lib/index.ts`:
 
-- `GET /v1/health` — API status, supported languages, dialects, and styles
-- `GET | POST /v1/transliterate` — transliterate a single word, word array, or multi-line text
-- `POST /v1/ttml` — transliterate full TTML, LRC, Enhanced LRC, or SRT (returns `application/ttml+xml`, or JSON with `?format=json`, or LRC/SRT with `?format=lrc` / `?format=srt`)
+```ts
+import {
+  transliterateText,
+  transliterateTTML,
+  parseTTML,
+  convertLyricsToTTML,
+} from './src/lib/index.ts';
 
-```bash
-# Single word / line
-curl "https://nutq-studio.netlify.app/v1/transliterate?text=ويّاه+الحياة+هتحلى&dialect=egyptian&style=apple"
-
-# JSON POST (per-word or multi-line)
-curl -X POST "https://nutq-studio.netlify.app/v1/transliterate" \
-  -H "Content-Type: application/json" \
-  -d '{"text":"عمّال بحكيله واشكيله","dialect":"egyptian","style":"apple"}'
-
-# Full TTML / LRC / SRT
-curl -X POST "https://nutq-studio.netlify.app/v1/ttml?dialect=egyptian&style=apple" \
-  -H "Content-Type: application/xml" \
-  --data-binary @lyrics.ttml
+const latin = transliterateText('ويّاه الحياة هتحلى', {
+  dialect: 'egyptian',
+  style: 'apple',
+});
 ```
 
 ---
@@ -99,11 +96,14 @@ curl -X POST "https://nutq-studio.netlify.app/v1/ttml?dialect=egyptian&style=app
 ## Project Structure
 
 ```text
-nutq/
-├── index.html                  # Studio shell
+lyricsflow-ttml-composer/
+├── index.html                  # Composer shell & metadata (tool.trylyricsflow.com)
+├── public/                     # CNAME, favicons, PWA icons, og-image, manifest, sw.js, SEO
 ├── src/
 │   ├── main.ts                 # State, controller, undo/redo, keyboard shortcuts & modals
+│   ├── lib/index.ts            # Standalone importable transliteration & TTML engine module
 │   ├── types.ts                # Domain interfaces
+│   ├── vendor.d.ts             # Ambient declarations for vendor/yourlyrics
 │   ├── config/dialects.ts      # Arabic dialect profiles & Nahw constants
 │   ├── data/lexicon.ts         # Dialect-aware Arabic lexicon
 │   ├── engine/
@@ -116,15 +116,16 @@ nutq/
 │   └── styles/
 │       ├── main.css            # Tailwind entrypoint, platform fonts & fluid transitions
 │       └── yourlyrics-embed.css
-└── vendor/yourlyrics/          # Vendored LyricsFlow renderer (credit: Nurislam Aibekuly)
+├── tests/                      # Vitest unit & invariant test suite
+└── vendor/yourlyrics/          # Vendored YourLyrics renderer by Nurislam Aibekuly
 ```
 
 ---
 
 ## Credits & License
 
-- **Live App & API:** [nutq-studio.netlify.app](https://nutq-studio.netlify.app/) (`https://nutq-studio.netlify.app/v1/health`)
+- **Live App (GitHub Pages):** [tool.trylyricsflow.com](https://tool.trylyricsflow.com/)
 - **Repository:** [github.com/yaseenabouasy/nutq](https://github.com/yaseenabouasy/nutq)
 - **Author:** Copyright © 2026 Yaseen Abou'asy
 - **License:** [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)
-- **Apple-Style Lyrics Renderer:** Powered by `vendor/yourlyrics` (originally LyricsFlow) by [Nurislam Aibekuly](https://github.com/nurislamaibekuly).
+- **Live Lyrics Renderer:** Powered by `vendor/yourlyrics` — [YourLyrics](https://github.com/nurislamaibekuly/yourLyrics/tree/b7a7e20d7f3ce0b37e7d1409d79c51770b6f6308) by [Nurislam Aibekuly](https://github.com/nurislamaibekuly).

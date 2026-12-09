@@ -1,0 +1,26 @@
+{
+  "name": "LyricsFlow TTML Composer",
+  "short_name": "LyricsFlow",
+  "description": "Client-side word-by-word TTML lyrics composer, multi-language transliteration studio, and live YourLyrics previewer.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e0e10",
+  "theme_color": "#1d1d1f",
+  "categories": ["music", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

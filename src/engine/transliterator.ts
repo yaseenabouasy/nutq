@@ -899,18 +899,45 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
 
           // Apply Romanization style (Apple Music vs Clean Latin vs Arabizi)
           latin = applyRomanizationStyle(latin, cleanCore, options.style);
+          if (options.customRegexRules && options.customRegexRules.length > 0) {
+            latin = applyCustomRegexRules(latin, options.customRegexRules);
+          }
 
           cur.latin = leadPunc + latin + trailPunc;
         }
 
-        // Also apply romanization style to locked multiword phrases if Clean/Arabizi selected
+        // Apply romanization style to locked multiword phrases & apply custom regex rules to every locked word
         for (const item of results) {
           if (item.lockedByPhrase) {
             item.latin = applyRomanizationStyle(item.latin, stripDiacritics(item.arabic), options.style);
+            if (options.customRegexRules && options.customRegexRules.length > 0) {
+              item.latin = applyCustomRegexRules(item.latin, options.customRegexRules);
+            }
           }
         }
 
         return results;
+      }
+
+      /**
+       * Apply user-defined regex pronunciation post-processing rules cleanly and safely.
+       */
+      export function applyCustomRegexRules(
+        text: string,
+        rules?: import('../types.ts').CustomRegexRule[],
+      ): string {
+        if (!text || !rules || rules.length === 0) return text;
+        let out = text;
+        for (const r of rules) {
+          if (!r || !r.enabled || !r.pattern) continue;
+          try {
+            const re = new RegExp(r.pattern, r.flags || 'g');
+            out = out.replace(re, r.replacement ?? '');
+          } catch {
+            // Skip invalid user regex without throwing
+          }
+        }
+        return out;
       }
 
       /**

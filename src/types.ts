@@ -79,11 +79,155 @@ export interface MultiwordExpression {
   tag: string;
 }
 
+export type ExportProfile = 'strict-apple' | 'amll' | 'lyricsflow-rich';
+
+export type SongPartType =
+  | 'Verse'
+  | 'Chorus'
+  | 'PreChorus'
+  | 'Bridge'
+  | 'Intro'
+  | 'Outro'
+  | 'Instrumental'
+  | 'Refrain'
+  | 'Hook'
+  | 'Interlude'
+  | 'Spoken'
+  | 'Custom';
+
+export type VocalIntensity = 'whisper' | 'soft' | 'normal' | 'belt' | 'rap';
+
+export type TimingMode = 'Word' | 'Line' | 'None';
+
+export type WorkspaceTab =
+  | 'lyrics'
+  | 'edit'
+  | 'sync'
+  | 'timeline'
+  | 'renderer'
+  | 'output'
+  | 'source';
+
+export interface LinkedGroup {
+  id: string;
+  name: string;
+  songPart: SongPartType;
+  instanceLineIndices: number[][];
+}
+
+export interface TranslationTrack {
+  lang: string;
+  type: 'subtitle' | 'literal';
+  lines: Record<string, string>; // keyed by line.key (e.g. "L1")
+}
+
+export interface TimelineCue {
+  id: string;
+  time: number;
+  label: string;
+  color?: string;
+}
+
+export interface MusicalGrid {
+  bpm: number | null;
+  key?: string;
+  timeSignature?: string;
+  offsetSec: number;
+}
+
+export interface ComposerNote {
+  id: string;
+  lineKey: string;
+  text: string;
+  status: 'open' | 'needs-review' | 'resolved';
+  createdAt: number;
+}
+
+export interface TrackMetadata {
+  title: string;
+  artists: string[];
+  album: string;
+  year: string;
+  isrc: string;
+  explicit: boolean;
+  timingMode: TimingMode;
+  songwriters: string[];
+  appleMusicId: string;
+  spotifyId: string;
+  ncmMusicId: string;
+  qqMusicId: string;
+  ttmlAuthorGithub: string;
+  ttmlAuthorGithubLogin: string;
+  copyright: string;
+  coverDataUrl: string;
+  audioDurationSec: number | null;
+  audioSha256: string;
+  customMeta: Record<string, string>;
+}
+
+export interface ValidationIssue {
+  id: string;
+  severity: 'error' | 'warning' | 'info';
+  code: string;
+  message: string;
+  lineIndex?: number;
+  wordId?: string;
+  timeSec?: number;
+  autoFixable?: boolean;
+}
+
+export interface ProjectSnapshot {
+  id: string;
+  label: string;
+  createdAt: number;
+  ttmlXml: string;
+  lineCount: number;
+  timedPercent: number;
+}
+
+export interface SavedProjectRecord {
+  id: string;
+  title: string;
+  artist: string;
+  fileName: string;
+  updatedAt: number;
+  createdAt: number;
+  timedPercent: number;
+  language: LanguageId;
+  dialect: DialectId;
+  coverDataUrl: string;
+  ttmlXml: string;
+  metadata: TrackMetadata;
+  translations: TranslationTrack[];
+  cues: TimelineCue[];
+  notes: ComposerNote[];
+  musicalGrid: MusicalGrid;
+  linkedGroups: LinkedGroup[];
+  manualOverrides: Record<string, string[]>;
+  bulkOverrides: Record<string, string | string[]>;
+  snapshots: ProjectSnapshot[];
+  elapsedSeconds: number;
+}
+
+export interface SongQueueItem {
+  id: string;
+  title: string;
+  artist: string;
+  isrc: string;
+  geniusUrl: string;
+  status: 'queued' | 'in-progress' | 'needs-review' | 'done';
+  notes: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface TTMLSpan {
   arabic: string;
   begin: string;
   end: string;
   isBg?: boolean;
+  melisma?: boolean;
+  pitch?: string;
 }
 
 export interface TTMLWord {
@@ -93,6 +237,11 @@ export interface TTMLWord {
   isRawText?: boolean;
   trailingSpace: string;
   spans: TTMLSpan[];
+  vocalized?: string;
+  ruby?: string;
+  ipa?: string;
+  verified?: boolean;
+  source?: 'auto' | 'lexicon' | 'dict' | 'manual';
 }
 
 export interface TTMLLine {
@@ -106,6 +255,13 @@ export interface TTMLLine {
   hasSpans: boolean;
   words: TTMLWord[];
   plainText: string;
+  songPart?: SongPartType;
+  sectionLabel?: string;
+  groupId?: string;
+  languageOverride?: ResolvedLanguageId;
+  dialectOverride?: DialectId;
+  intensity?: VocalIntensity;
+  translation?: string;
 }
 
 export interface TTMLAgent {
@@ -122,6 +278,14 @@ export interface ParsedTTML {
   lines: TTMLLine[];
 }
 
+export interface CustomRegexRule {
+  id: string;
+  pattern: string;
+  replacement: string;
+  flags?: string;
+  enabled: boolean;
+}
+
 export interface TransliterateOptions {
   language: LanguageId;
   resolvedLanguage?: ResolvedLanguageId;
@@ -134,7 +298,9 @@ export interface TransliterateOptions {
   style: RomanizationStyle;
   mode: OutputMode;
   prettyXml: boolean;
+  exportProfile?: ExportProfile;
   customDict?: Record<string, string>;
+  customRegexRules?: CustomRegexRule[];
 }
 
 export interface ProcessedWord extends TTMLWord {
@@ -165,7 +331,7 @@ export interface AppState {
   agents: TTMLAgent[];
   processedLines: ProcessedLine[];
   outputXml: string;
-  activeTab: 'lyrics' | 'renderer' | 'output' | 'source';
+  activeTab: WorkspaceTab;
   dialect: DialectId;
   selectMode: boolean;
   selectedLines: Set<number>;

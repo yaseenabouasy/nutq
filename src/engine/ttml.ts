@@ -151,14 +151,24 @@ SYLLABLE-SPAN ALIGNER
         return null;
       }
 
-      export function parseTTML(xmlString: string): ParsedTTML {
+      function isElementNode(node: Node): node is Element {
+  return node.nodeType === 1;
+}
+
+export function parseTTML(xmlString: string): ParsedTTML {
         const parser = new DOMParser();
         let cleanedXml = String(xmlString || '').replace(/^\uFEFF/, '').trim();
         if (/<!\s*(DOCTYPE|ENTITY)\b/i.test(cleanedXml)) {
           throw new Error('XML DOCTYPE and ENTITY declarations are not permitted in TTML files.');
         }
-        let doc = parser.parseFromString(cleanedXml, 'application/xml');
-        let errNode = doc.querySelector('parsererror');
+        let doc: Document | null = null;
+        let errNode: Element | null = null;
+        try {
+          doc = parser.parseFromString(cleanedXml, 'application/xml');
+          errNode = doc.getElementsByTagName('parsererror')[0] ?? null;
+        } catch {
+          errNode = {} as Element;
+        }
 
         // Broken-namespace recovery: auto-inject missing xmlns:itunes / xmlns:ttm on <tt>
         if (errNode && /<tt\b/i.test(cleanedXml)) {
@@ -175,12 +185,12 @@ SYLLABLE-SPAN ALIGNER
           if (recovered !== cleanedXml) {
             cleanedXml = recovered;
             doc = parser.parseFromString(recovered, 'application/xml');
-            errNode = doc.querySelector('parsererror');
+            errNode = doc.getElementsByTagName('parsererror')[0] ?? null;
           }
         }
 
-        if (errNode) {
-          throw new Error('Invalid XML: ' + (errNode.textContent || 'Could not parse TTML file.').split('\n')[0]);
+        if (errNode || !doc) {
+          throw new Error('Invalid XML: ' + (errNode?.textContent || 'Could not parse TTML file.').split('\n')[0]);
         }
 
         const root = doc.documentElement;
@@ -243,7 +253,7 @@ SYLLABLE-SPAN ALIGNER
 
           // Inspect child nodes to separate word groups while keeping exact span boundaries & spaces
           const directSpans = Array.from(pEl.childNodes).filter(
-            (n): n is Element => n instanceof Element && n.localName === 'span'
+            (n): n is Element => isElementNode(n) && n.localName === 'span'
           );
 
           const words: TTMLWord[] = [];
@@ -281,7 +291,7 @@ SYLLABLE-SPAN ALIGNER
                       spans: [{ arabic: text, begin: '', end: '', isBg }],
                     });
                   }
-                } else if (node instanceof Element && node.localName === 'span') {
+                } else if (isElementNode(node) && node.localName === 'span') {
                   const role = node.getAttribute('ttm:role') || node.getAttributeNS(NS_TTM, 'role') || '';
                   if (role === 'x-translation' || role === 'x-roman') {
                     continue;
@@ -290,7 +300,7 @@ SYLLABLE-SPAN ALIGNER
                     // Background vocal wrapper containing nested spans or text
                     pushCurrent();
                     const nestedSpans = Array.from(node.childNodes).filter(
-                      (c): c is Element => c instanceof Element && c.localName === 'span'
+                      (c): c is Element => isElementNode(c) && c.localName === 'span'
                     );
                     if (nestedSpans.length > 0) {
                       walkNodes(node.childNodes, true);

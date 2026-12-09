@@ -1,12 +1,12 @@
 {
-  "name": "nutq",
-  "version": "2.0.0",
+  "name": "lyricsflow-ttml-composer",
+  "version": "3.0.0-alpha.1",
   "private": true,
   "type": "module",
-  "description": "Nutq — Client-side Multi-Language (Arabic, CJK, Russian, Kazakh, Ukrainian, Greek, Hindi) TTML Transliteration Studio & Apple-like Lyrics Renderer",
+  "description": "LyricsFlow TTML Composer — Client-side Word-by-Word TTML Lyrics Composer & Multi-Language (Arabic, CJK, Russian, Kazakh, Ukrainian, Greek, Hindi) Transliteration Studio with Live YourLyrics Preview",
   "license": "AGPL-3.0-or-later",
   "author": "Yaseen Abou'asy",
-  "homepage": "https://github.com/yaseenabouasy/nutq",
+  "homepage": "https://tool.trylyricsflow.com/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/yaseenabouasy/nutq.git"
@@ -24,17 +24,23 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "biome check src tests",
+    "fmt": "biome format --write src tests"
   },
   "dependencies": {
     "@xmldom/xmldom": "^0.9.12",
     "pinyin-pro": "^3.26.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "autoprefixer": "^10.4.21",
     "postcss": "^8.5.3",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.8.3",
-    "vite": "^6.3.5"
+    "vite": "^6.3.5",
+    "vitest": "^5.1.2"
   }
 }

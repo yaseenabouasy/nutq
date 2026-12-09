@@ -1,5 +1,5 @@
 /*
- * Nutq — Multi-Language TTML Transliteration Studio
+ * LyricsFlow TTML Composer — Word-by-Word TTML Studio & Multi-Language Transliterator
  * Copyright (C) 2026 Yaseen Abou'asy
  *
  * This program is free software: you can redistribute it and/or modify
@@ -48,13 +48,23 @@ import type {
   TTMLAgent,
   TTMLLine,
 } from './types.ts';
-import { NutqRendererController } from './ui/renderer-bridge.ts';
+import {
+  createDefaultMetadata,
+  loadCustomRegexRules,
+} from './state/persistence.ts';
+import { applyUiLocaleToDocument, loadUiLocale } from './i18n/index.ts';
+import { ComposerModalsController } from './ui/command-palette.ts';
+import { ComposerSuiteController } from './ui/composer-suite.ts';
+import { hasCompletedOnboarding, openOnboardingTour } from './ui/onboarding.ts';
+import { LyricsFlowRendererController } from './ui/renderer-bridge.ts';
 
 /* =====================================================================
  * 10. APPLICATION STATE & CONTROLLER
  * ===================================================================== */
-const STORAGE_DICT_KEY = 'nutq_custom_dict_v1';
-const STORAGE_THEME_KEY = 'nutq_theme_v1';
+const STORAGE_DICT_KEY = 'lyricsflow_custom_dict_v1';
+const LEGACY_DICT_KEY = 'nutq_custom_dict_v1';
+const STORAGE_THEME_KEY = 'lyricsflow_theme_v1';
+const LEGACY_THEME_KEY = 'nutq_theme_v1';
 const MAX_TTML_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_DICT_BYTES = 2 * 1024 * 1024;  // 2 MB
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -106,7 +116,7 @@ const state: Omit<AppState, 'editingWordId'> & { editingTarget: EditingTarget | 
   agents: [],
   processedLines: [],
   outputXml: '',
-  activeTab: 'lyrics',
+  activeTab: 'edit',
   dialect: 'khaleeji',
   selectMode: false,
   selectedLines: new Set<number>(),
@@ -130,7 +140,7 @@ const state: Omit<AppState, 'editingWordId'> & { editingTarget: EditingTarget | 
 
 function loadCustomDict(): Record<string, string> {
   try {
-    const raw = localStorage.getItem(STORAGE_DICT_KEY);
+    const raw = localStorage.getItem(STORAGE_DICT_KEY) ?? localStorage.getItem(LEGACY_DICT_KEY);
     return raw ? sanitizeDictRecord(JSON.parse(raw)) : {};
   } catch {
     return {};
@@ -257,11 +267,13 @@ const els = {
   toastInner: $<HTMLElement>('toastInner'),
 };
 
-let rendererController: NutqRendererController | null = null;
+let rendererController: LyricsFlowRendererController | null = null;
 let isSeekingAudio = false;
 let lastActiveLineIdx = -1;
 let focusedLineIdx = -1;
 let lastPlaybackPos = 0;
+let lastPlaybackDur = 0;
+let lastPlaybackPlaying = false;
 let lastClockStr = '';
 let lastSeekStamp = 0;
 
@@ -354,12 +366,12 @@ function focusLineAt(idx: number, seekToLine = true): void {
   const clamped = Math.max(0, Math.min(state.processedLines.length - 1, idx));
   const rows = els.panelLyrics.children;
   if (focusedLineIdx >= 0 && rows[focusedLineIdx]) {
-    rows[focusedLineIdx].classList.remove('ring-1', 'ring-inset', 'ring-amber-700/50', 'dark:ring-amber-500/50');
+    rows[focusedLineIdx].classList.remove('ring-1', 'ring-inset', 'ring-zinc-900/35', 'dark:ring-zinc-100/35');
   }
   focusedLineIdx = clamped;
   const targetRow = rows[focusedLineIdx] as HTMLElement | undefined;
   if (targetRow) {
-    targetRow.classList.add('ring-1', 'ring-inset', 'ring-amber-700/50', 'dark:ring-amber-500/50');
+    targetRow.classList.add('ring-1', 'ring-inset', 'ring-zinc-900/35', 'dark:ring-zinc-100/35');
     targetRow.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
   if (seekToLine) {
@@ -394,22 +406,24 @@ function highlightActiveLyricsAt(timeSec: number): void {
   if (nextIdx === lastActiveLineIdx) return;
   const rows = els.panelLyrics.children;
   if (lastActiveLineIdx >= 0 && rows[lastActiveLineIdx]) {
-    rows[lastActiveLineIdx].classList.remove('bg-amber-500/10', 'dark:bg-amber-400/10');
+    rows[lastActiveLineIdx].classList.remove('bg-zinc-900/[0.045]', 'dark:bg-white/[0.055]');
   }
   if (nextIdx >= 0 && rows[nextIdx]) {
-    rows[nextIdx].classList.add('bg-amber-500/10', 'dark:bg-amber-400/10');
+    rows[nextIdx].classList.add('bg-zinc-900/[0.045]', 'dark:bg-white/[0.055]');
   }
   lastActiveLineIdx = nextIdx;
 }
 
 function initRendererBridge(): void {
   if (rendererController || !els.yourlyricsContainer) return;
-  rendererController = new NutqRendererController({
+  rendererController = new LyricsFlowRendererController({
     stageEl: els.yourlyricsStage,
     lyricsRootEl: els.yourlyricsContainer,
     audioEl: els.localAudioEl,
-    onTimeUpdate: (pos, dur) => {
+    onTimeUpdate: (pos, dur, playing) => {
       lastPlaybackPos = pos || 0;
+      lastPlaybackDur = dur || 0;
+      lastPlaybackPlaying = Boolean(playing);
       const now = performance.now();
       if (!isSeekingAudio && els.audioSeekBar && now - lastSeekStamp > 100) {
         lastSeekStamp = now;
@@ -423,12 +437,17 @@ function initRendererBridge(): void {
         if (els.audioTimeDur) els.audioTimeDur.textContent = formatClock(dur);
       }
       highlightActiveLyricsAt(pos);
+      composerSuite.onPlaybackFrame(lastPlaybackPos, lastPlaybackDur, lastPlaybackPlaying);
     },
     onStateChange: (st) => {
+      const playChanged = lastPlaybackPlaying !== st.playing;
+      lastPlaybackPos = st.position || 0;
+      lastPlaybackDur = st.duration || 0;
+      lastPlaybackPlaying = st.playing;
       if (els.iconAudioPlay) els.iconAudioPlay.classList.toggle('hidden', st.playing);
       if (els.iconAudioPause) els.iconAudioPause.classList.toggle('hidden', !st.playing);
       if (els.btnAudioPlayPause) {
-        els.btnAudioPlayPause.setAttribute('aria-label', st.playing ? 'Pause sync preview' : 'Play sync preview');
+        els.btnAudioPlayPause.setAttribute('aria-label', st.playing ? 'Pause playback' : 'Start playback');
       }
       if (els.audioTimeCur) els.audioTimeCur.textContent = formatClock(st.position);
       if (els.audioTimeDur) els.audioTimeDur.textContent = formatClock(st.duration);
@@ -444,6 +463,13 @@ function initRendererBridge(): void {
       }
       if (els.chkRendererPron) els.chkRendererPron.checked = st.showPronunciation;
       if (els.chkRendererSwap) els.chkRendererSwap.checked = st.swapPronunciation;
+      composerSuite.onPlaybackFrame(lastPlaybackPos, lastPlaybackDur, lastPlaybackPlaying);
+      if (playChanged && state.activeTab === 'sync') {
+        composerSuite.renderSyncMode(
+          document.getElementById('panelSync'),
+          document.getElementById('ribbonSyncGroup'),
+        );
+      }
     },
   });
 }
@@ -465,10 +491,11 @@ function updateLanguageInspectorUI(): void {
   const meta = getLanguageMeta(lang);
   if (els.detectedLangBadge) {
     if (state.parsed) {
-      els.detectedLangBadge.textContent =
+      els.detectedLangBadge.textContent = meta.xmlLang;
+      els.detectedLangBadge.title =
         state.options.language === 'auto'
           ? `Detected: ${meta.label} (${meta.xmlLang})`
-          : `${meta.xmlLang}`;
+          : `${meta.label} (${meta.xmlLang})`;
       els.detectedLangBadge.classList.remove('hidden');
     } else {
       els.detectedLangBadge.classList.add('hidden');
@@ -482,30 +509,113 @@ function updateLanguageInspectorUI(): void {
 /* =====================================================================
  * 12. CORE PIPELINE: RUN TRANSLITERATION & RENDER
  * ===================================================================== */
+let splitPreviewEnabled = false;
+
+function syncWorkspaceSplitLayout(): void {
+  const canSplit = splitPreviewEnabled && Boolean(state.parsed) && (state.activeTab === 'edit' || state.activeTab === 'sync');
+  if (els.workspace) {
+    els.workspace.classList.toggle('flex-row', canSplit);
+    els.workspace.classList.toggle('flex-col', !canSplit);
+  }
+  if (els.panelRenderer) {
+    const showRenderer = Boolean(state.parsed) && (state.activeTab === 'renderer' || canSplit);
+    els.panelRenderer.classList.toggle('hidden', !showRenderer);
+    els.panelRenderer.classList.toggle('w-[40%]', canSplit);
+    els.panelRenderer.classList.toggle('max-w-[520px]', canSplit);
+    els.panelRenderer.classList.toggle('border-l', canSplit);
+    els.panelRenderer.classList.toggle('studio-divider', canSplit);
+    els.panelRenderer.classList.toggle('flex-1', !canSplit);
+    if (canSplit) {
+      initRendererBridge();
+      if (rendererController && state.outputXml) {
+        rendererController.loadTTML(state.outputXml);
+      }
+    }
+  }
+  const splitBtn = document.getElementById('btnSplitPreview');
+  if (splitBtn) {
+    splitBtn.classList.toggle('hidden', !state.parsed || (state.activeTab !== 'edit' && state.activeTab !== 'sync'));
+    splitBtn.className = `${
+      splitPreviewEnabled ? 'studio-btn-primary font-semibold' : 'studio-btn-secondary font-medium'
+    } ${!state.parsed || (state.activeTab !== 'edit' && state.activeTab !== 'sync') ? 'hidden' : ''} px-2.5 py-1 rounded-md text-[11px]`;
+  }
+}
+
 function setActiveTab(tab: AppState['activeTab']): void {
-  state.activeTab = tab;
+  const normalizedTab: AppState['activeTab'] = tab === 'lyrics' ? 'edit' : tab;
+  state.activeTab = normalizedTab;
   document.querySelectorAll<HTMLButtonElement>('.tab-btn').forEach((b) => {
-    const isAct = b.dataset.tab === tab;
+    const isAct = b.dataset.tab === normalizedTab;
     b.setAttribute('aria-selected', isAct ? 'true' : 'false');
-    b.className = isAct
-      ? 'tab-btn px-3 py-2.5 text-xs font-medium border-b-2 border-amber-700 dark:border-amber-500 text-zinc-900 dark:text-zinc-100 -mb-px transition-colors'
-      : 'tab-btn px-3 py-2.5 text-xs font-medium border-b-2 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 -mb-px transition-colors';
+    b.className = 'tab-btn studio-tab px-3 py-1 text-xs font-medium shrink-0';
   });
-  els.panelLyrics?.classList.toggle('hidden', tab !== 'lyrics');
-  els.panelRenderer?.classList.toggle('hidden', tab !== 'renderer');
-  els.panelOutput?.classList.toggle('hidden', tab !== 'output');
-  els.panelSource?.classList.toggle('hidden', tab !== 'source');
-  if (tab === 'renderer') {
+  document.getElementById('panelEdit')?.classList.toggle('hidden', normalizedTab !== 'edit');
+  document.getElementById('panelSync')?.classList.toggle('hidden', normalizedTab !== 'sync');
+  document.getElementById('panelTimeline')?.classList.toggle('hidden', normalizedTab !== 'timeline');
+  syncWorkspaceSplitLayout();
+
+  // Contextual Inspector Ribbon Bar groups
+  document.getElementById('ribbonEditShell')?.classList.toggle('hidden', normalizedTab !== 'edit');
+  document.getElementById('ribbonSyncGroup')?.classList.toggle('hidden', normalizedTab !== 'sync');
+  document.getElementById('ribbonTimelineGroup')?.classList.toggle('hidden', normalizedTab !== 'timeline');
+  document.getElementById('ribbonPreviewGroup')?.classList.toggle('hidden', normalizedTab !== 'renderer');
+
+  // Floating Locate Active Line button (visible in Edit & Time; bumped up in Time mode to clear teleprompter footer)
+  const locateBtn = document.getElementById('btnLocateActive');
+  if (locateBtn) {
+    locateBtn.classList.toggle('hidden', !state.parsed || (normalizedTab !== 'edit' && normalizedTab !== 'sync'));
+    locateBtn.classList.toggle('bottom-36', normalizedTab === 'sync');
+    locateBtn.classList.toggle('bottom-16', normalizedTab !== 'sync');
+  }
+
+  if (normalizedTab === 'edit') {
+    composerSuite.renderEditMode(
+      document.getElementById('panelEdit'),
+      document.getElementById('ribbonEditGroup'),
+    );
+  } else if (normalizedTab === 'sync') {
+    composerSuite.renderSyncMode(
+      document.getElementById('panelSync'),
+      document.getElementById('ribbonSyncGroup'),
+    );
+  } else if (normalizedTab === 'timeline') {
+    composerSuite.renderTimelineDock(
+      document.getElementById('panelTimeline'),
+      document.getElementById('ribbonTimelineGroup'),
+    );
+  } else if (normalizedTab === 'renderer') {
     initRendererBridge();
     if (rendererController && state.outputXml) {
       rendererController.loadTTML(state.outputXml);
     }
   }
-  if (els.editHint) {
-    els.editHint.classList.toggle('md:block', tab === 'lyrics');
-    if (tab !== 'lyrics') els.editHint.classList.add('hidden');
-  }
   updateSelectModeUI();
+}
+
+let isFileDirty = false;
+
+function setFileDirty(dirty: boolean): void {
+  isFileDirty = dirty;
+  const dot = document.getElementById('fileDirtyDot');
+  if (!dot) return;
+  dot.className = dirty
+    ? 'w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0'
+    : 'w-1.5 h-1.5 rounded-full bg-emerald-500/80 shrink-0';
+  dot.title = dirty ? 'Unsaved edits (autosaved to browser draft)' : 'Saved';
+}
+
+function openXmlModal(mode: 'output' | 'source' = 'output'): void {
+  const modal = document.getElementById('xmlModal');
+  if (!modal) return;
+  const isSource = mode === 'source';
+  document.getElementById('panelOutput')?.classList.toggle('hidden', isSource);
+  document.getElementById('panelSource')?.classList.toggle('hidden', !isSource);
+  document.getElementById('btnXmlTabOutput')?.setAttribute('aria-selected', isSource ? 'false' : 'true');
+  document.getElementById('btnXmlTabSource')?.setAttribute('aria-selected', isSource ? 'true' : 'false');
+  document.getElementById('btnReprocessSource')?.classList.toggle('hidden', !isSource);
+  document.getElementById('btnOutputCopy')?.classList.toggle('hidden', isSource);
+  document.getElementById('btnOutputDownload')?.classList.toggle('hidden', isSource);
+  setModalOpen(modal, true);
 }
 
 function loadLyricsInput(raw: string, fileName = 'lyrics.ttml'): boolean {
@@ -568,16 +678,22 @@ function loadTTMLString(xmlStr: string, fileName = 'lyrics.ttml'): boolean {
     if (els.sourceXmlArea) els.sourceXmlArea.value = parsed.rawXml;
 
     els.emptyState?.classList.add('hidden');
-    els.studioSidebar?.classList.remove('hidden');
-    els.workspace?.classList.add('lg:grid-cols-[276px_1fr]');
+    document.getElementById('studioRibbon')?.classList.remove('hidden');
+    const fileInfoEl = document.getElementById('headerFileInfo');
+    fileInfoEl?.classList.remove('hidden');
+    fileInfoEl?.classList.add('flex');
+    document.getElementById('bottomAudioDock')?.classList.remove('hidden');
     els.stageTabBar?.classList.remove('hidden');
     setActiveTab(state.activeTab);
-    els.btnReset?.classList.remove('hidden');
-    els.btnOpenAgents?.classList.remove('hidden');
+    initRendererBridge();
+    composerSuite.drawBottomWaveform();
 
     if (els.metaTitle) {
-      els.metaTitle.textContent = parsed.musicName || sanitizeFileBase(fileName);
+      const displayName = fileName.endsWith('.ttml') ? fileName : `${parsed.musicName || sanitizeFileBase(fileName)}.ttml`;
+      els.metaTitle.textContent = displayName;
+      els.metaTitle.title = `${displayName}${parsed.artists.length ? ` — ${parsed.artists.join(', ')}` : ''} (${parsed.lines.length} lines)`;
     }
+    setFileDirty(false);
     if (els.metaArtist) {
       els.metaArtist.textContent =
         parsed.artists.length > 0 ? parsed.artists.join(', ') : 'Apple Music / AMLL TTML';
@@ -627,6 +743,7 @@ function getRunOptions(): TransliterateOptions {
     resolvedLanguage: state.resolvedLanguage,
     xmlLang: getXmlLangForLanguage(state.resolvedLanguage),
     customDict: state.customDict,
+    customRegexRules: loadCustomRegexRules(),
   };
 }
 
@@ -685,6 +802,17 @@ function reprocess(): void {
 
   renderBatchAgentOptions();
   renderLyricsPanel();
+  if (state.activeTab === 'edit') {
+    composerSuite.renderEditMode(
+      document.getElementById('panelEdit'),
+      document.getElementById('ribbonEditGroup'),
+    );
+  } else if (state.activeTab === 'sync') {
+    composerSuite.renderSyncMode(
+      document.getElementById('panelSync'),
+      document.getElementById('ribbonSyncGroup'),
+    );
+  }
 }
 
 function getAgentById(id: string): TTMLAgent | null {
@@ -721,7 +849,7 @@ function renderLyricsPanel(): void {
     row.className = [
       'px-4 sm:px-6 py-4 transition-colors',
       isSelected
-        ? 'bg-amber-500/10 dark:bg-amber-400/10'
+        ? 'bg-zinc-900/[0.05] dark:bg-white/[0.06]'
         : 'hover:bg-black/[0.015] dark:hover:bg-white/[0.02]',
     ].join(' ');
 
@@ -736,7 +864,7 @@ function renderLyricsPanel(): void {
       cb.type = 'checkbox';
       cb.checked = isSelected;
       cb.setAttribute('aria-label', `Select line ${line.key}`);
-      cb.className = 'w-3.5 h-3.5 rounded accent-amber-600 dark:accent-amber-500 cursor-pointer';
+      cb.className = 'w-3.5 h-3.5 rounded cursor-pointer';
       cb.addEventListener('change', () => {
         if (cb.checked) state.selectedLines.add(line.index);
         else state.selectedLines.delete(line.index);
@@ -757,7 +885,7 @@ function renderLyricsPanel(): void {
         const timeBtn = document.createElement('button');
         timeBtn.type = 'button';
         timeBtn.className =
-          'tabular-nums px-1.5 py-0.5 -mx-1 rounded hover:bg-amber-700/10 dark:hover:bg-amber-500/15 hover:text-amber-800 dark:hover:text-amber-300 transition-colors';
+          'tabular-nums px-1.5 py-0.5 -mx-1 rounded hover:bg-zinc-900/10 dark:hover:bg-white/10 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors';
         timeBtn.title = `Seek playback to ${line.begin}`;
         timeBtn.setAttribute('aria-label', `Seek to ${line.begin}`);
         timeBtn.textContent = line.begin;
@@ -791,21 +919,21 @@ function renderLyricsPanel(): void {
     const optNone = document.createElement('option');
     optNone.value = '';
     optNone.textContent = 'No agent';
-    optNone.className = 'bg-white dark:bg-[#18181B] text-zinc-900 dark:text-zinc-100';
+    optNone.className = 'bg-white dark:bg-[#1B1B1E] text-zinc-900 dark:text-zinc-100';
     agentSelect.appendChild(optNone);
 
     state.agents.forEach((ag) => {
       const opt = document.createElement('option');
       opt.value = ag.id;
       opt.textContent = getAgentDisplayLabel(ag);
-      opt.className = 'bg-white dark:bg-[#18181B] text-zinc-900 dark:text-zinc-100';
+      opt.className = 'bg-white dark:bg-[#1B1B1E] text-zinc-900 dark:text-zinc-100';
       agentSelect.appendChild(opt);
     });
 
     const optManage = document.createElement('option');
     optManage.value = '__manage__';
     optManage.textContent = '+ Manage agents…';
-    optManage.className = 'bg-white dark:bg-[#18181B] text-amber-600';
+    optManage.className = 'bg-white dark:bg-[#1B1B1E] text-zinc-900 dark:text-zinc-100 font-medium';
     agentSelect.appendChild(optManage);
 
     agentSelect.value = line.agent || '';
@@ -837,8 +965,7 @@ function renderLyricsPanel(): void {
     rightMeta.className = 'flex items-center gap-1';
     lineTags.forEach((tag) => {
       const badge = document.createElement('span');
-      badge.className =
-        'font-arabic text-[10px] px-2 py-0.5 rounded bg-amber-600/12 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium';
+      badge.className = 'studio-badge font-arabic text-[10px] px-2 py-0.5 rounded font-medium';
       badge.textContent = tag;
       rightMeta.appendChild(badge);
     });
@@ -870,10 +997,10 @@ function renderLyricsPanel(): void {
       const fullText = word.spanLatin.join('');
 
       btn.className = [
-        'group inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[13px] leading-snug transition-colors border',
+        'group inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[13px] leading-snug transition-colors border',
         word.edited
-          ? 'bg-amber-500/15 dark:bg-amber-500/20 border-amber-500/40 text-amber-800 dark:text-amber-300 font-medium'
-          : 'bg-stone-100/80 dark:bg-[#1F1F23] border-stone-200/80 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 hover:border-amber-500/50',
+          ? 'bg-zinc-900 text-zinc-50 border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100 font-medium shadow-sm'
+          : 'bg-zinc-100/80 dark:bg-[#1F1F23] border-zinc-200/85 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 hover:border-zinc-400 dark:hover:border-zinc-600',
         word.isBg ? 'italic opacity-80' : '',
       ].join(' ');
 
@@ -943,8 +1070,7 @@ function openWordModal(line: ProcessedLine, word: ProcessedWord): void {
       input.value = word.spanLatin[idx] || '';
       input.dataset.spanIdx = String(idx);
       input.setAttribute('aria-label', word.spans.length > 1 ? `Syllable ${idx + 1} pronunciation` : 'Pronunciation');
-      input.className =
-        'word-span-input w-full rounded-md bg-[#F8F7F4] dark:bg-[#121214] border border-stone-300 dark:border-zinc-700 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-amber-700 dark:focus:border-amber-500';
+      input.className = 'word-span-input studio-input w-full rounded-lg px-3 py-2 text-sm';
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') saveWordEdit();
       });
@@ -1059,8 +1185,8 @@ function updateSelectModeUI(): void {
     els.btnToggleSelect.classList.toggle('hidden', !isLyricsTab);
     els.btnToggleSelect.textContent = state.selectMode ? 'Done' : 'Select lines';
     els.btnToggleSelect.className = state.selectMode
-      ? 'px-2.5 py-1 rounded-md text-xs font-semibold bg-amber-600 dark:bg-amber-500 text-white dark:text-zinc-950 transition-colors'
-      : 'px-2.5 py-1 rounded-md border border-stone-200 dark:border-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors';
+      ? 'studio-btn-primary px-2.5 py-1 rounded-lg text-xs font-semibold'
+      : 'studio-btn-secondary px-2.5 py-1 rounded-lg text-xs font-medium';
   }
   els.batchBar?.classList.toggle('hidden', !(state.selectMode && isLyricsTab));
   if (els.batchCount) {
@@ -1207,7 +1333,7 @@ function renderDictList(): void {
     arrowSpan.setAttribute('aria-hidden', 'true');
     arrowSpan.textContent = '→';
     const latSpan = document.createElement('span');
-    latSpan.className = 'font-medium text-amber-800 dark:text-amber-300 truncate';
+    latSpan.className = 'font-medium text-zinc-900 dark:text-zinc-100 truncate';
     latSpan.textContent = lat;
     pair.append(srcSpan, arrowSpan, latSpan);
 
@@ -1239,19 +1365,16 @@ function renderDialectPicker(): void {
     btn.type = 'button';
     const active = d.id === state.dialect;
     btn.className = [
-      'px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center justify-between gap-1 border',
+      'px-2 py-1 rounded-md text-[11px] font-medium transition-colors inline-flex items-center gap-1 shrink-0',
       active
-        ? 'bg-amber-700/12 dark:bg-amber-500/15 border-amber-700/40 dark:border-amber-500/40 text-amber-900 dark:text-amber-300'
-        : 'bg-white/60 dark:bg-[#121214]/60 border-stone-200/80 dark:border-zinc-800 text-zinc-700 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:border-stone-300 dark:hover:border-zinc-700',
+        ? 'studio-btn-primary'
+        : 'studio-btn-secondary text-zinc-700 dark:text-zinc-300',
     ].join(' ');
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.title = `${d.label} (${d.arLabel})`;
     const enLabel = document.createElement('span');
-    enLabel.className = 'truncate';
     enLabel.textContent = d.label;
-    const arLabel = document.createElement('span');
-    arLabel.className = 'font-arabic text-[11px] opacity-75';
-    arLabel.textContent = d.arLabel;
-    btn.append(enLabel, arLabel);
+    btn.append(enLabel);
     btn.addEventListener('click', () => {
       state.dialect = d.id;
       els.wrapGulfJeem?.classList.toggle('hidden', d.id !== 'khaleeji');
@@ -1329,7 +1452,7 @@ function initPlatform(): void {
 }
 
 function initTheme(): void {
-  const saved = localStorage.getItem(STORAGE_THEME_KEY);
+  const saved = localStorage.getItem(STORAGE_THEME_KEY) ?? localStorage.getItem(LEGACY_THEME_KEY);
   const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   if (saved === 'dark' || (!saved && prefersDark)) {
     document.documentElement.classList.add('dark');
@@ -1352,13 +1475,13 @@ function bindEvents(): void {
     ['dragenter', 'dragover'].forEach((evt) => {
       els.dropZone?.addEventListener(evt, (e) => {
         e.preventDefault();
-        els.dropZone?.classList.add('ring-2', 'ring-amber-500');
+        els.dropZone?.classList.add('ring-2', 'ring-zinc-900/40', 'dark:ring-zinc-100/40');
       });
     });
     ['dragleave', 'drop'].forEach((evt) => {
       els.dropZone?.addEventListener(evt, (e) => {
         e.preventDefault();
-        els.dropZone?.classList.remove('ring-2', 'ring-amber-500');
+        els.dropZone?.classList.remove('ring-2', 'ring-zinc-900/40', 'dark:ring-zinc-100/40');
       });
     });
     els.dropZone.addEventListener('drop', (e) => {
@@ -1368,6 +1491,7 @@ function bindEvents(): void {
       if (isAudioFile(file)) {
         initRendererBridge();
         rendererController?.loadAudioFile(file);
+        void composerSuite.handleAudioFile(file);
         showToast(`Loaded audio: ${file.name}`);
       } else {
         readUploadedFile(file);
@@ -1386,6 +1510,7 @@ function bindEvents(): void {
     if (isAudioFile(file)) {
       initRendererBridge();
       rendererController?.loadAudioFile(file);
+      void composerSuite.handleAudioFile(file);
       showToast(`Loaded audio: ${file.name}`);
     } else {
       readUploadedFile(file);
@@ -1413,7 +1538,8 @@ function bindEvents(): void {
     state.outputXml = '';
     state.selectMode = false;
     state.selectedLines.clear();
-    state.activeTab = 'lyrics';
+    state.activeTab = 'edit';
+    setFileDirty(false);
     lastActiveLineIdx = -1;
     focusedLineIdx = -1;
     clearHistory();
@@ -1421,16 +1547,21 @@ function bindEvents(): void {
     if (els.metaTitle) els.metaTitle.textContent = '';
     if (els.metaArtist) els.metaArtist.textContent = '';
     if (els.metaStats) els.metaStats.textContent = '';
-    els.studioSidebar?.classList.add('hidden');
-    els.workspace?.classList.remove('lg:grid-cols-[276px_1fr]');
+    document.getElementById('studioRibbon')?.classList.add('hidden');
+    const fileInfoEl = document.getElementById('headerFileInfo');
+    fileInfoEl?.classList.add('hidden');
+    fileInfoEl?.classList.remove('flex');
+    document.getElementById('bottomAudioDock')?.classList.add('hidden');
+    document.getElementById('btnLocateActive')?.classList.add('hidden');
+    splitPreviewEnabled = false;
+    syncWorkspaceSplitLayout();
     els.stageTabBar?.classList.add('hidden');
     els.panelLyrics?.classList.add('hidden');
+    document.getElementById('panelEdit')?.classList.add('hidden');
+    document.getElementById('panelSync')?.classList.add('hidden');
+    document.getElementById('panelTimeline')?.classList.add('hidden');
     els.panelRenderer?.classList.add('hidden');
-    els.panelOutput?.classList.add('hidden');
-    els.panelSource?.classList.add('hidden');
     els.batchBar?.classList.add('hidden');
-    els.btnReset?.classList.add('hidden');
-    els.btnOpenAgents?.classList.add('hidden');
     els.emptyState?.classList.remove('hidden');
     updateLanguageInspectorUI();
   });
@@ -1504,25 +1635,27 @@ function bindEvents(): void {
     if (f) {
       initRendererBridge();
       rendererController?.loadAudioFile(f);
+      void composerSuite.handleAudioFile(f);
       showToast(`Loaded audio: ${f.name}`);
     }
     target.value = '';
   });
   els.btnClearAudio?.addEventListener('click', () => {
     rendererController?.clearAudioFile();
+    composerSuite.clearAudioData();
     showToast('Removed local audio');
   });
   if (els.audioSyncBar) {
     ['dragenter', 'dragover'].forEach((ev) => {
       els.audioSyncBar?.addEventListener(ev, (e) => {
         e.preventDefault();
-        els.audioSyncBar?.classList.add('ring-2', 'ring-amber-500/40');
+        els.audioSyncBar?.classList.add('ring-2', 'ring-zinc-900/30', 'dark:ring-zinc-100/30');
       });
     });
     ['dragleave', 'drop'].forEach((ev) => {
       els.audioSyncBar?.addEventListener(ev, (e) => {
         e.preventDefault();
-        els.audioSyncBar?.classList.remove('ring-2', 'ring-amber-500/40');
+        els.audioSyncBar?.classList.remove('ring-2', 'ring-zinc-900/30', 'dark:ring-zinc-100/30');
       });
     });
     els.audioSyncBar.addEventListener('drop', (e) => {
@@ -1535,6 +1668,7 @@ function bindEvents(): void {
       }
       initRendererBridge();
       rendererController?.loadAudioFile(f);
+      void composerSuite.handleAudioFile(f);
       showToast(`Loaded audio: ${f.name}`);
     });
   }
@@ -1642,6 +1776,7 @@ function bindEvents(): void {
     const base = sanitizeFileBase(state.fileName);
     const suffix = state.resolvedLanguage === 'ar' ? state.dialect : state.resolvedLanguage;
     downloadFile(state.outputXml, `${base}.${suffix}.ttml`);
+    setFileDirty(false);
     showToast('Downloaded .ttml file');
   });
 
@@ -1713,7 +1848,7 @@ function bindEvents(): void {
 
   els.btnExportDict?.addEventListener('click', () => {
     const json = JSON.stringify(state.customDict, null, 2);
-    downloadFile(json, 'nutq-dictionary.json', 'application/json');
+    downloadFile(json, 'lyricsflow-dictionary.json', 'application/json');
   });
 
   els.importDictInput?.addEventListener('change', (e) => {
@@ -1790,6 +1925,8 @@ function bindEvents(): void {
 
     if (e.code === 'Space') {
       e.preventDefault();
+      if (e.repeat) return;
+      if (target instanceof HTMLButtonElement) target.blur();
       initRendererBridge();
       rendererController?.togglePlay();
       return;
@@ -1840,11 +1977,360 @@ function readUploadedFile(file: File): void {
   reader.readAsText(file, 'UTF-8');
 }
 
+const composerHost = {
+  getLines: () => state.processedLines,
+  getAgents: () => state.agents,
+  getOutputXml: () => state.outputXml,
+  getFileName: () => state.fileName,
+  getXmlLang: () => state.resolvedLanguage,
+  getTranslitLang: () => getXmlLangForLanguage(state.resolvedLanguage),
+  getPlaybackTime: () => lastPlaybackPos,
+  getPlaybackDuration: () => lastPlaybackDur,
+  isPlaybackActive: () => lastPlaybackPlaying,
+  togglePlayback: () => {
+    initRendererBridge();
+    rendererController?.togglePlay();
+  },
+  loadAudioFile: (file: File) => {
+    initRendererBridge();
+    rendererController?.loadAudioFile(file);
+  },
+  loadRawLyrics: (raw: string, fileName: string) => loadLyricsInput(raw, fileName),
+  notifyLinesMutated: () => {
+    state.outputXml = composerSuite.getRichTTML();
+    // Keep state.parsed synchronized with every Words/Sync/Timeline edit so switching
+    // views or changing dialect/overrides NEVER resets TTML back to the initial load!
+    if (state.parsed) {
+      state.parsed.rawXml = state.outputXml;
+      state.parsed.lines = state.processedLines.map((line) => ({
+        ...line,
+        words: line.words.map((w) => ({
+          id: w.id,
+          arabic: w.arabic,
+          isBg: w.isBg,
+          isRawText: w.isRawText,
+          trailingSpace: w.trailingSpace,
+          spans: w.spans.map((sp) => ({ ...sp })),
+          vocalized: w.vocalized,
+          ruby: w.ruby,
+          ipa: w.ipa,
+          verified: w.verified,
+          source: w.source,
+        })),
+      }));
+    }
+    if (els.outputXmlArea) els.outputXmlArea.value = state.outputXml;
+    if (els.sourceXmlArea) els.sourceXmlArea.value = state.outputXml;
+    rendererController?.loadTTML(state.outputXml);
+    setFileDirty(true);
+    composerSuite.scheduleAutosave();
+  },
+  openPronunciationEditor: (line: ProcessedLine, word: ProcessedWord) => openWordModal(line, word),
+  reprocessTransliteration: () => reprocess(),
+  seekPreview: (sec: number) => {
+    initRendererBridge();
+    rendererController?.seek(sec);
+  },
+  setPreviewCover: (dataUrl: string) => {
+    initRendererBridge();
+    rendererController?.setCoverBackdrop(dataUrl);
+  },
+  showToast: (msg: string) => showToast(msg),
+};
+
+const composerSuite = new ComposerSuiteController(composerHost);
+const composerModals = new ComposerModalsController(
+  composerSuite,
+  composerHost,
+  () => state.customDict,
+);
+
+function getPaletteActions() {
+  return [
+    { id: 'tab.edit', label: 'Edit Mode (Words & Romanization)', category: 'View', run: () => setActiveTab('edit') },
+    { id: 'tab.sync', label: 'Time Mode (Sync Grid & Teleprompter)', category: 'View', run: () => setActiveTab('sync') },
+    { id: 'tab.timeline', label: 'DAW Timeline & Spectrogram', category: 'View', run: () => setActiveTab('timeline') },
+    { id: 'tab.renderer', label: 'Live Preview', category: 'View', run: () => setActiveTab('renderer') },
+    { id: 'modal.xml', label: 'Inspect Output TTML / Edit Source XML', category: 'View', run: () => openXmlModal('output') },
+    { id: 'modal.validator', label: 'Run Pre-Export TTML QA Validator', category: 'QA', shortcut: 'Ctrl+Shift+V', run: () => composerModals.openValidatorModal() },
+    { id: 'modal.metadata', label: 'Metadata, Songwriters & Export Profile', category: 'Project', run: () => composerModals.openMetadataModal() },
+    { id: 'modal.projects', label: 'Projects, Crash Recovery & Songs Queue', category: 'Project', run: () => composerModals.openProjectsModal() },
+    { id: 'modal.regex', label: 'Custom Regex Pronunciation Rules', category: 'Tools', run: () => composerSuite.openRegexRulesModal() },
+    { id: 'modal.tour', label: 'Interactive 60-Second Walkthrough', category: 'Tools', run: () => openOnboardingTour() },
+    { id: 'modal.settings', label: 'Preferences & Keyboard Shortcuts', category: 'Tools', run: () => composerModals.openSettingsAndConverterModal('general') },
+    { id: 'modal.converter', label: 'Quick Format Converter (LRC / SRT / QRC)', category: 'Tools', run: () => composerModals.openSettingsAndConverterModal('converter') },
+    { id: 'save.ttml', label: 'Save TTML (Direct File System / Download)', category: 'Export', shortcut: 'Ctrl+S', run: () => void composerSuite.saveTTMLWithProfile(false) },
+    { id: 'export.ass', label: 'Export ASS/SSA Karaoke (.ass)', category: 'Export', run: () => composerSuite.exportFormat('ass') },
+    { id: 'export.vtt', label: 'Export WebVTT (.vtt)', category: 'Export', run: () => composerSuite.exportFormat('vtt') },
+    { id: 'export.json', label: 'Export Canonical JSON (.json)', category: 'Export', run: () => composerSuite.exportFormat('json') },
+  ];
+}
+
+function bindComposerUI(): void {
+  composerSuite.mountImportHub(document.getElementById('composerImportHub'));
+  composerSuite.initBottomDock();
+
+  // TopMenu & Popover Manager (File / Edit / Tool / Romanize / Audio Menu)
+  const menuPairs: Array<[string, string]> = [
+    ['btnMenuFile', 'menuFile'],
+    ['btnMenuEdit', 'menuEdit'],
+    ['btnMenuTool', 'menuTool'],
+    ['btnRomanizePopover', 'romanizePopover'],
+    ['btnAudioMenu', 'audioMenuPopover'],
+  ];
+  const closeAllMenus = (): void => {
+    for (const [bId, mId] of menuPairs) {
+      document.getElementById(mId)?.classList.add('hidden');
+      document.getElementById(bId)?.setAttribute('aria-expanded', 'false');
+    }
+  };
+  for (const [bId, mId] of menuPairs) {
+    const trigger = document.getElementById(bId);
+    const menu = document.getElementById(mId);
+    trigger?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const wasHidden = menu?.classList.contains('hidden');
+      closeAllMenus();
+      if (wasHidden && menu) {
+        menu.classList.remove('hidden');
+        trigger.setAttribute('aria-expanded', 'true');
+      }
+    });
+    menu?.addEventListener('click', (e) => {
+      // Keep popovers with checkboxes open; close action menus on button click
+      if ((e.target as HTMLElement).closest('button[role="menuitem"], label[role="menuitem"]')) {
+        closeAllMenus();
+      } else {
+        e.stopPropagation();
+      }
+    });
+  }
+  document.addEventListener('click', closeAllMenus);
+
+  // Ribbon & Menu Action Wiring
+  document.getElementById('btnRibbonSelect')?.addEventListener('click', () => els.btnToggleSelect?.click());
+  document.getElementById('btnRibbonCopy')?.addEventListener('click', () => els.btnCopyXml?.click());
+  document.getElementById('btnRibbonDownload')?.addEventListener('click', () => els.btnDownloadXml?.click());
+  document.getElementById('btnOutputCopy')?.addEventListener('click', () => els.btnCopyXml?.click());
+  document.getElementById('btnOutputDownload')?.addEventListener('click', () => els.btnDownloadXml?.click());
+
+  document.getElementById('btnMenuExportVtt')?.addEventListener('click', () => composerSuite.exportFormat('vtt'));
+  document.getElementById('btnMenuExportAss')?.addEventListener('click', () => composerSuite.exportFormat('ass'));
+  document.getElementById('btnMenuExportJson')?.addEventListener('click', () => composerSuite.exportFormat('json'));
+  document.getElementById('btnMenuAutoSyllabify')?.addEventListener('click', () => {
+    composerSuite.autoSyllabifyTrack();
+    if (state.activeTab === 'edit') {
+      composerSuite.renderEditMode(document.getElementById('panelEdit'), document.getElementById('ribbonEditGroup'));
+    }
+  });
+  document.getElementById('btnMenuLinkChoruses')?.addEventListener('click', () => {
+    composerSuite.linkRepeatedChoruses();
+    if (state.activeTab === 'edit') {
+      composerSuite.renderEditMode(document.getElementById('panelEdit'), document.getElementById('ribbonEditGroup'));
+    }
+  });
+  document.getElementById('btnMenuFindReplace')?.addEventListener('click', () => {
+    composerSuite.promptFindAndReplace();
+    if (state.activeTab === 'edit') {
+      composerSuite.renderEditMode(document.getElementById('panelEdit'), document.getElementById('ribbonEditGroup'));
+    }
+  });
+
+  // Preview translation toggle
+  document.getElementById('chkRendererTrans')?.addEventListener('change', (e) => {
+    const chk = e.target as HTMLInputElement;
+    rendererController?.setShowTranslation(chk.checked);
+  });
+
+  // Bottom Audio Speed Presets & Vocal EQ
+  document.querySelectorAll<HTMLButtonElement>('.audio-speed-btn').forEach((b) => {
+    b.addEventListener('click', () => {
+      const rate = Number(b.dataset.speed || '1');
+      rendererController?.setPlaybackRate(rate);
+      composerSuite.audio.setPlaybackRate(rate);
+      const valEl = document.getElementById('audioSpeedVal');
+      if (valEl) valEl.textContent = `${rate.toFixed(2)}×`;
+      document.querySelectorAll<HTMLButtonElement>('.audio-speed-btn').forEach((other) => {
+        other.className =
+          other === b
+            ? 'audio-speed-btn studio-btn-primary py-1 rounded text-[10px] font-mono'
+            : 'audio-speed-btn studio-btn-secondary py-1 rounded text-[10px] font-mono';
+      });
+    });
+  });
+  document.getElementById('chkAudioVocalEq')?.addEventListener('change', (e) => {
+    composerSuite.audio.setVocalEq((e.target as HTMLInputElement).checked);
+  });
+  document.getElementById('chkAudioPreservePitch')?.addEventListener('change', (e) => {
+    rendererController?.setPreservePitch((e.target as HTMLInputElement).checked);
+  });
+  const pitchRange = document.getElementById('rngAudioPitch') as HTMLInputElement | null;
+  const pitchReadout = document.getElementById('audioPitchVal');
+  const applyPitch = (st: number) => {
+    const clamped = Math.max(-6, Math.min(6, st));
+    if (pitchRange) pitchRange.value = String(clamped);
+    if (pitchReadout) pitchReadout.textContent = `${clamped > 0 ? '+' : ''}${clamped} st`;
+    rendererController?.setPitchSemitones(clamped);
+    composerSuite.audio.setPitchSemitones(clamped);
+  };
+  pitchRange?.addEventListener('input', () => applyPitch(Number(pitchRange.value)));
+  pitchReadout?.addEventListener('click', () => applyPitch(0));
+  document.getElementById('chkAudioVocalIso')?.addEventListener('change', (e) => {
+    const en = (e.target as HTMLInputElement).checked;
+    rendererController?.setVocalIsolation(en);
+    composerSuite.audio.setVocalIsolation(en);
+  });
+
+  document.getElementById('btnHeaderHistory')?.addEventListener('click', () => composerModals.openProjectsModal());
+  document.getElementById('btnSplitPreview')?.addEventListener('click', () => {
+    splitPreviewEnabled = !splitPreviewEnabled;
+    syncWorkspaceSplitLayout();
+  });
+  const previewSizeRng = document.getElementById('rngPreviewFontSize') as HTMLInputElement | null;
+  const previewSizeVal = document.getElementById('valPreviewFontSize');
+  previewSizeRng?.addEventListener('input', () => {
+    if (previewSizeVal) previewSizeVal.textContent = `${previewSizeRng.value}px`;
+    els.yourlyricsStage?.style.setProperty('--lyrics-font-size', `${previewSizeRng.value}px`);
+  });
+  const previewWeightSel = document.getElementById('selPreviewFontWeight') as HTMLSelectElement | null;
+  previewWeightSel?.addEventListener('change', () => {
+    els.yourlyricsStage?.style.setProperty('--lyrics-font-weight', previewWeightSel.value);
+  });
+  const previewSpaceRng = document.getElementById('rngPreviewSpacing') as HTMLInputElement | null;
+  const previewSpaceVal = document.getElementById('valPreviewSpacing');
+  previewSpaceRng?.addEventListener('input', () => {
+    if (previewSpaceVal) previewSpaceVal.textContent = `${Number(previewSpaceRng.value).toFixed(1)}×`;
+    els.yourlyricsStage?.style.setProperty('--lyrics-spacing-scale', previewSpaceRng.value);
+    els.yourlyricsStage?.style.setProperty('--lyrics-line-height', String(1.1 + Number(previewSpaceRng.value) * 0.14));
+  });
+  document.getElementById('btnLocateActive')?.addEventListener('click', () => composerSuite.locateActiveLine(state.activeTab));
+  document.getElementById('btnOpenXmlModal')?.addEventListener('click', () => openXmlModal('output'));
+  document.getElementById('btnCloseXmlModal')?.addEventListener('click', () => setModalOpen(document.getElementById('xmlModal'), false));
+  document.getElementById('btnXmlTabOutput')?.addEventListener('click', () => openXmlModal('output'));
+  document.getElementById('btnXmlTabSource')?.addEventListener('click', () => openXmlModal('source'));
+  document.getElementById('xmlModal')?.addEventListener('click', (e) => {
+    if (e.target === document.getElementById('xmlModal')) setModalOpen(document.getElementById('xmlModal'), false);
+  });
+
+  document.getElementById('btnOpenProjects')?.addEventListener('click', () => composerModals.openProjectsModal());
+  document.getElementById('btnOpenMetadata')?.addEventListener('click', () => composerModals.openMetadataModal());
+  document.getElementById('btnOpenValidator')?.addEventListener('click', () => composerModals.openValidatorModal());
+  document.getElementById('btnOpenRegexRules')?.addEventListener('click', () => composerSuite.openRegexRulesModal());
+  document.getElementById('btnOpenTour')?.addEventListener('click', () => openOnboardingTour());
+  document.getElementById('btnOpenSettings')?.addEventListener('click', () => composerModals.openSettingsAndConverterModal());
+  document.getElementById('btnMenuSettings')?.addEventListener('click', () => composerModals.openSettingsAndConverterModal());
+  document.getElementById('btnOpenPalette')?.addEventListener('click', () => composerModals.openCommandPalette(getPaletteActions()));
+
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      composerModals.openCommandPalette(getPaletteActions());
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      void composerSuite.saveTTMLWithProfile(false).then(() => setFileDirty(false));
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'v') {
+      e.preventDefault();
+      composerModals.openValidatorModal();
+      return;
+    }
+    if (e.key === 'Escape') {
+      closeAllMenus();
+      composerSuite.closeSyllableSplitModal();
+      composerModals.closeActive();
+      setModalOpen(document.getElementById('xmlModal'), false);
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement
+    ) {
+      return;
+    }
+    if (state.activeTab === 'sync' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const k = e.key.toLowerCase();
+      const syncPanel = document.getElementById('panelSync');
+      if (k === 'f' && !e.repeat) {
+        e.preventDefault();
+        composerSuite.syncStartWord(syncPanel);
+      } else if (k === 'g' && !e.repeat) {
+        e.preventDefault();
+        composerSuite.syncChainNextWord(syncPanel);
+      } else if (k === 'h' && !e.repeat) {
+        e.preventDefault();
+        composerSuite.syncEndWordAndStop(syncPanel);
+      } else if (k === 'r') {
+        e.preventDefault();
+        composerSuite.rewindCurrentSyncLine(syncPanel);
+      }
+    } else if (state.activeTab === 'timeline' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        composerSuite.splitSelectedTimelineWord();
+      }
+    }
+  });
+  // Native browser confirmation before leaving/closing while editing an unsaved TTML
+  window.addEventListener('beforeunload', (e) => {
+    if (state.parsed && isFileDirty) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+}
+
 // Initialize
 initPlatform();
 initTheme();
+applyUiLocaleToDocument(loadUiLocale());
 populateLanguageSelector();
 renderDialectPicker();
 updateDictBadge();
 updateLanguageInspectorUI();
 bindEvents();
+bindComposerUI();
+
+// Register Offline PWA Service Worker with Update Prompt
+const isLocalhost = /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && !isLocalhost) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker
+      .register('./sw.js')
+      .then((reg) => {
+        const promptUpdate = (worker: ServiceWorker | null) => {
+          if (!worker) return;
+          showToast('New version ready — click here to reload');
+          if (els.toast) {
+            els.toast.classList.remove('pointer-events-none');
+            els.toast.style.cursor = 'pointer';
+            els.toast.onclick = () => {
+              worker.postMessage({ type: 'SKIP_WAITING' });
+              window.location.reload();
+            };
+          }
+        };
+        if (reg.waiting) promptUpdate(reg.waiting);
+        reg.addEventListener('updatefound', () => {
+          const nw = reg.installing;
+          nw?.addEventListener('statechange', () => {
+            if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+              promptUpdate(nw);
+            }
+          });
+        });
+      })
+      .catch(() => {
+        // Ignore registration failures in restricted environments
+      });
+  });
+}
+
+// Show interactive walkthrough once on first visit
+if (!hasCompletedOnboarding()) {
+  window.setTimeout(() => openOnboardingTour(), 450);
+}

@@ -64,3 +64,26 @@ declare module '*vendor/yourlyrics/src/renderer/lyrics/index.js' {
     clear(): void;
   }
 }
+
+declare module '*vendor/yourlyrics/src/renderer/vendor/amlbg/amlbg.js' {
+  export class MeshBackdrop {
+    constructor(
+      canvas: HTMLCanvasElement,
+      options?: {
+        isBehindLyrics?: boolean;
+        forcePortrait?: boolean;
+        seed?: string;
+        palette?: unknown;
+      },
+    );
+    setCover(source: HTMLImageElement | HTMLCanvasElement | ImageBitmap | null, seed?: string): void;
+    setPalette(value: unknown): void;
+    setSeed(value: string): void;
+    setBehindLyrics(value: boolean): void;
+    setEnergy(value: number[]): void;
+    play(): void;
+    pause(): void;
+    destroy(): void;
+  }
+  export default MeshBackdrop;
+}
