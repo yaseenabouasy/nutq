@@ -189,6 +189,7 @@ export class ComposerSuiteController {
   private syncLastTimeEl: HTMLElement | null = null;
   private syncContainerRef: HTMLElement | null = null;
   private syncRibbonRef: HTMLElement | null = null;
+  private syncListScrollEl: HTMLElement | null = null;
 
   // Timeline mode state (temp/composer style)
   private timelineZoomPxPerSec = 100;
@@ -209,6 +210,46 @@ export class ComposerSuiteController {
   // Edit mode state (inspector ribbon + compact grid)
   private editSelectedLineIdx = 0;
   private editSelectedWordIdx = 0;
+  private editSelectedLineIndices = new Set<number>();
+  private editSelectedWordKeys = new Set<string>();
+  private lineClipboard: ReturnType<ComposerHostBridge['getLines']>[number][] | null = null;
+  private deletedLinesTrash: Array<{
+    line: ReturnType<ComposerHostBridge['getLines']>[number];
+    originalIndex: number;
+    deletedAt: number;
+  }> = [];
+  private glossaryMode = false;
+  private editFilterMode: 'all' | 'untimed' | 'errors' | 'bg' = 'all';
+  private sessionStartMs = Date.now();
+  private sessionWordsTimed = 0;
+  private uiLocale: 'en' | 'ar' | 'ja' | 'ko' | 'es' = (() => {
+    try {
+      const v = localStorage.getItem('lyricsflow.uiLocale.v1');
+      return v === 'ar' || v === 'ja' || v === 'ko' || v === 'es' ? v : 'en';
+    } catch {
+      return 'en';
+    }
+  })();
+  private snapshots: Array<{
+    id: string;
+    label: string;
+    createdAt: number;
+    lines: ReturnType<ComposerHostBridge['getLines']>;
+  }> = [];
+  private batchQueue: Array<{
+    id: string;
+    title: string;
+    artist: string;
+    trackNumber: string;
+    status: 'Pending' | 'In Progress' | 'Timed' | 'Romanized' | 'Done';
+  }> = (() => {
+    try {
+      const raw = localStorage.getItem('lyricsflow.batchQueue.v1');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  })();
   private editShowRomanization = true;
   private editShowTranslations = false;
   private editCollapsedSections = new Set<string>();
@@ -1857,6 +1898,7 @@ export class ComposerSuiteController {
 
   public renderEditMode(container: HTMLElement | null, ribbon: HTMLElement | null = null): void {
     if (!container) return;
+    const prevScrollTop = container.scrollTop;
     this.editContainerRef = container;
     this.editRibbonRef = ribbon;
     container.replaceChildren();
@@ -1917,6 +1959,72 @@ export class ComposerSuiteController {
       ribbon.appendChild(
         this.makeRibbonGroup('Line timing', [lineBeginInp, el('span', 'text-[10px] text-zinc-400', '→'), lineEndInp, seekLineBtn]),
       );
+
+      const toolsWrap = el('div', 'relative shrink-0');
+      const toolsMenuBtn = btn(
+        this.editFilterMode !== 'all' ? `Tools (${this.editFilterMode}) ▾` : 'Tools ▾',
+        'studio-btn-secondary px-2 py-0.5 rounded text-[11px] font-medium shrink-0',
+        () => {},
+      );
+      toolsMenuBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toolsMenu.classList.toggle('hidden');
+      });
+      toolsMenuBtn.title = 'Trash, Glossary, Filter, Snapshots, and Batch Queue';
+      const toolsMenu = el('div', 'studio-menu left-0 hidden w-52 p-1.5 space-y-1 z-40');
+
+      const addMenuBtn = (label: string, onClick: () => void, disabled = false) => {
+        const b = btn(label, 'w-full text-left px-2.5 py-1.5 rounded-md text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800/80 disabled:opacity-40', () => {
+          toolsMenu.classList.add('hidden');
+          onClick();
+        });
+        b.disabled = disabled;
+        toolsMenu.appendChild(b);
+      };
+
+      addMenuBtn(`Trash (${this.deletedLinesTrash.length})`, () => this.openTrashModal(container, ribbon), this.deletedLinesTrash.length === 0);
+      addMenuBtn(this.glossaryMode ? '✓ Glossary Mode' : '? Glossary Mode', () => {
+        this.glossaryMode = !this.glossaryMode;
+        this.renderEditMode(container, ribbon);
+      });
+      addMenuBtn(`Snapshots (${this.snapshots.length})`, () => this.openSnapshotsModal(container, ribbon));
+      addMenuBtn(`Batch Queue (${this.batchQueue.length})`, () => this.openBatchQueueModal());
+      addMenuBtn('Preferences', () => this.openPreferencesModal(container, ribbon));
+      addMenuBtn('Interactive Tour', () => this.openOnboardingTour());
+      addMenuBtn(`Language: ${this.uiLocale.toUpperCase()}`, () => {
+        const order: Array<'en' | 'ar' | 'ja' | 'ko' | 'es'> = ['en', 'ar', 'ja', 'ko', 'es'];
+        const next = order[(order.indexOf(this.uiLocale) + 1) % order.length]!;
+        this.setUiLocale(next);
+        this.renderEditMode(container, ribbon);
+      });
+
+      const filterRow = el('div', 'pt-1 mt-1 border-t border-zinc-200 dark:border-zinc-800 px-1');
+      const filterSel = el('select', 'studio-input w-full rounded px-1.5 py-1 text-[11px] font-medium');
+      (
+        [
+          ['all', 'Filter: All Lines'],
+          ['untimed', 'Filter: Untimed'],
+          ['errors', 'Filter: Errors'],
+          ['bg', 'Filter: Backing (x-bg)'],
+        ] as const
+      ).forEach(([val, lbl]) => {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = lbl;
+        if (this.editFilterMode === val) opt.selected = true;
+        filterSel.appendChild(opt);
+      });
+      filterSel.addEventListener('change', () => {
+        this.editFilterMode = filterSel.value as typeof this.editFilterMode;
+        toolsMenu.classList.add('hidden');
+        this.renderEditMode(container, ribbon);
+      });
+      filterRow.appendChild(filterSel);
+      toolsMenu.appendChild(filterRow);
+      toolsWrap.append(toolsMenuBtn, toolsMenu);
+      document.addEventListener('click', () => toolsMenu.classList.add('hidden'), { once: true });
+
+      ribbon.appendChild(this.makeRibbonGroup('Tools', [toolsWrap]));
 
       // Group B: Line properties (Section, Agent, + Line, Move/Dup/Del)
       const partSel = el('select', 'studio-input rounded px-1.5 py-0.5 text-[11px] font-medium max-w-[82px]');
@@ -2134,8 +2242,12 @@ export class ComposerSuiteController {
       bgBtn.title = 'Toggle Background Vocal (x-bg)';
       bgBtn.disabled = !selectedWord;
 
+      const hasCjk = lines.some((l) => /[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/.test(l.plainText));
+      const wordPropItems: HTMLElement[] = [wTextInp, wRomanInp];
+      if (hasCjk) wordPropItems.push(wRubyInp);
+      wordPropItems.push(splitBtn, sylAllBtn, bgBtn);
       ribbon.appendChild(
-        this.makeRibbonGroup('Word properties', [wTextInp, wRomanInp, wRubyInp, splitBtn, sylAllBtn, bgBtn]),
+        this.makeRibbonGroup('Word properties', wordPropItems),
       );
 
       // Group E: Display & Tools popover (eliminates horizontal scrollbar in Edit ribbon)
@@ -2334,8 +2446,18 @@ export class ComposerSuiteController {
 
       if (collapsed) continue;
 
-      for (const { line, idx } of sec.items) {
-        const isSelected = idx === this.editSelectedLineIdx;
+      const filteredItems = sec.items.filter(({ line }) => {
+        if (this.editFilterMode === 'untimed') return line.beginSec == null;
+        if (this.editFilterMode === 'errors') {
+          return line.beginSec != null && line.endSec != null && line.endSec < line.beginSec;
+        }
+        if (this.editFilterMode === 'bg') {
+          return line.words.some((w) => w.isBg);
+        }
+        return true;
+      });
+      for (const { line, idx } of filteredItems) {
+        const isSelected = idx === this.editSelectedLineIdx || this.editSelectedLineIndices.has(idx);
         const isPlaying = idx === this.currentPlayingLineIdx;
         const isRtlLine = hasArabic(line.plainText);
 
@@ -2343,13 +2465,48 @@ export class ComposerSuiteController {
         row.dataset.lineIdx = String(idx);
         row.dataset.selected = isSelected ? 'true' : 'false';
         row.dataset.playing = isPlaying ? 'true' : 'false';
-        row.addEventListener('click', (e) => {
-          if ((e.target as HTMLElement).closest('button, input, select')) return;
-          if (this.editSelectedLineIdx !== idx) {
+        row.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 || (e.target as HTMLElement).closest('button, input, select')) return;
+          if (e.shiftKey) {
+            const start = Math.min(this.editSelectedLineIdx, idx);
+            const end = Math.max(this.editSelectedLineIdx, idx);
+            this.editSelectedLineIndices = new Set();
+            for (let k = start; k <= end; k++) this.editSelectedLineIndices.add(k);
             this.editSelectedLineIdx = idx;
             this.editSelectedWordIdx = 0;
             this.renderEditMode(container, ribbon);
+            return;
           }
+          const anchor = idx;
+          this.editSelectedLineIdx = idx;
+          this.editSelectedLineIndices = new Set([idx]);
+          this.editSelectedWordIdx = 0;
+          const updateRowHighlights = () => {
+            container.querySelectorAll<HTMLElement>('.edit-line-row').forEach((r) => {
+              const rIdx = Number(r.dataset.lineIdx);
+              r.dataset.selected = this.editSelectedLineIndices.has(rIdx) ? 'true' : 'false';
+            });
+          };
+          updateRowHighlights();
+          const onMove = (mv: PointerEvent) => {
+            const elUnder = document.elementFromPoint(mv.clientX, mv.clientY)?.closest<HTMLElement>('.edit-line-row');
+            if (!elUnder || elUnder.dataset.lineIdx == null) return;
+            const hoverIdx = Number(elUnder.dataset.lineIdx);
+            if (!Number.isFinite(hoverIdx)) return;
+            const s = Math.min(anchor, hoverIdx);
+            const eIdx = Math.max(anchor, hoverIdx);
+            this.editSelectedLineIndices = new Set();
+            for (let k = s; k <= eIdx; k++) this.editSelectedLineIndices.add(k);
+            this.editSelectedLineIdx = hoverIdx;
+            updateRowHighlights();
+          };
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            this.renderEditMode(container, ribbon);
+          };
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
         });
         row.addEventListener('contextmenu', (e) => {
           this.openEditLineContextMenu(e, line, idx, container, ribbon);
@@ -2546,6 +2703,7 @@ export class ComposerSuiteController {
     }
 
     container.appendChild(list);
+    container.scrollTop = prevScrollTop;
   }
 
   /* -------------------------------------------------------------------
@@ -2573,6 +2731,14 @@ export class ComposerSuiteController {
 
   public renderSyncMode(container: HTMLElement | null, ribbon: HTMLElement | null = null): void {
     if (!container) return;
+    const prevScrollTop = container.scrollTop;
+    const prevListScrollTop = this.syncListScrollEl?.scrollTop ?? 0;
+    const prevWinX = window.scrollX;
+    const prevWinY = window.scrollY;
+    const prevAncestors: Array<[HTMLElement, number]> = [];
+    for (let p = container.parentElement; p; p = p.parentElement) {
+      if (p.scrollTop > 0) prevAncestors.push([p, p.scrollTop]);
+    }
     this.syncContainerRef = container;
     this.syncRibbonRef = ribbon;
     container.replaceChildren();
@@ -2826,6 +2992,7 @@ export class ComposerSuiteController {
     } else {
       // Collapsible Sections + Grid-First Bordered Line Cards ([--:--.---] / Word / [--:--.---] + right-pinned line bounds)
       const listWrap = el('div', 'flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 py-3');
+    this.syncListScrollEl = listWrap;
       const list = el('div', 'w-full space-y-1.5 pb-14');
       const sections = this.groupLinesBySection(lines);
 
@@ -2935,15 +3102,21 @@ export class ComposerSuiteController {
                 tile.appendChild(endPill);
               }
 
-              tile.addEventListener('click', () => {
+              tile.dataset.syncTile = '1';
+              tile.addEventListener('click', (e) => {
                 this.syncLineIdx = lIdx;
                 this.syncWordIdx = wIdx;
                 this.syncSpanIdx = sIdx;
-                if (sb != null) {
+                if (e.altKey && sb != null) {
                   const target = this.syncEditMode ? sb : Math.max(0, sb - this.settings.syncRedoPrerollSec);
                   this.host.seekPreview(target);
                 }
-                this.renderSyncMode(container, ribbon);
+                listWrap.querySelectorAll<HTMLElement>('[data-sync-tile]').forEach((t) => {
+                  t.dataset.active = t === tile ? 'true' : 'false';
+                });
+                listWrap.querySelectorAll<HTMLElement>('[data-line-idx]').forEach((r) => {
+                  r.dataset.selected = r.dataset.lineIdx === String(lIdx) ? 'true' : 'false';
+                });
               });
               tile.addEventListener('dblclick', () => {
                 if (sb != null && se != null && this.audio.hasBuffer) {
@@ -3060,6 +3233,16 @@ export class ComposerSuiteController {
     gestureBox.append(holdBtn, tapBtn);
     footer.append(timingBox, centerHint, gestureBox);
     container.appendChild(footer);
+    if (this.syncListScrollEl) {
+      this.syncListScrollEl.scrollTop = prevListScrollTop;
+    }
+    container.scrollTop = prevScrollTop;
+    for (const [p, top] of prevAncestors) {
+      p.scrollTop = top;
+    }
+    if (window.scrollX !== prevWinX || window.scrollY !== prevWinY) {
+      window.scrollTo(prevWinX, prevWinY);
+    }
   }
 
   private advanceSyncCursor(): void {
@@ -3306,6 +3489,7 @@ export class ComposerSuiteController {
     }
 
     this.lastSyncedSec = endSec;
+    this.sessionWordsTimed++;
     this.host.notifyLinesMutated();
     this.scheduleAutosave();
     this.drawBottomSpectrogram();
@@ -3313,7 +3497,7 @@ export class ComposerSuiteController {
       this.renderSyncMode(container, this.syncRibbonRef);
       if (this.timeAutoScroll) {
         const activeRow = container.querySelector<HTMLElement>(`[data-line-idx="${this.syncLineIdx}"]`);
-        activeRow?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        activeRow?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     }
   }
@@ -3359,6 +3543,7 @@ export class ComposerSuiteController {
 
     this.advanceSyncCursor();
     this.lastSyncedSec = endSec;
+    this.sessionWordsTimed++;
     this.host.notifyLinesMutated();
     this.scheduleAutosave();
     this.drawBottomSpectrogram();
@@ -3366,7 +3551,7 @@ export class ComposerSuiteController {
       this.renderSyncMode(container, this.syncRibbonRef);
       if (this.timeAutoScroll) {
         const activeRow = container.querySelector<HTMLElement>(`[data-line-idx="${this.syncLineIdx}"]`);
-        activeRow?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        activeRow?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     }
   }
@@ -3416,6 +3601,8 @@ export class ComposerSuiteController {
 
   public renderTimelineDock(container: HTMLElement | null, ribbon: HTMLElement | null = null): void {
     if (!container) return;
+    const prevScrollLeft = this.timelineScrollEl?.scrollLeft ?? 0;
+    const prevScrollTop = this.timelineScrollEl?.scrollTop ?? 0;
     this.timelineContainerRef = container;
     this.timelineRibbonRef = ribbon;
     container.replaceChildren();
@@ -3430,7 +3617,7 @@ export class ComposerSuiteController {
       ribbon.replaceChildren();
       const pill = (active: boolean) =>
         active
-          ? 'studio-btn-primary px-2.5 py-1 rounded-md text-xs font-semibold shrink-0'
+          ? 'px-2.5 py-1 rounded-md text-xs font-semibold shrink-0 bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/40'
           : 'studio-btn-secondary px-2.5 py-1 rounded-md text-xs font-medium shrink-0';
 
       ribbon.appendChild(
@@ -3873,6 +4060,8 @@ export class ComposerSuiteController {
     );
 
     container.appendChild(scrollArea);
+    scrollArea.scrollLeft = prevScrollLeft;
+    scrollArea.scrollTop = prevScrollTop;
     this.updateTimelinePlayhead(this.getCurrentClockTime(), false);
   }
 
@@ -3884,12 +4073,13 @@ export class ComposerSuiteController {
     if (this.timelineRulerCapEl) {
       this.timelineRulerCapEl.style.transform = `translate3d(${x}px, 0, 0)`;
     }
-    if (playing && this.timelineFollowPlayhead && this.timelineScrollEl) {
-      const vw = this.timelineScrollEl.clientWidth - 48;
-      if (x > this.timelineScrollEl.scrollLeft + vw * 0.82 || x < this.timelineScrollEl.scrollLeft) {
-        this.timelineScrollEl.scrollLeft = Math.max(0, x - vw * 0.25);
-      }
-    }
+    // Auto-scroll disabled
+    // if (playing && this.timelineFollowPlayhead && this.timelineScrollEl) {
+    //   const vw = this.timelineScrollEl.clientWidth - 48;
+    //   if (x > this.timelineScrollEl.scrollLeft + vw * 0.82 || x < this.timelineScrollEl.scrollLeft) {
+    //     this.timelineScrollEl.scrollLeft = Math.max(0, x - vw * 0.25);
+    //   }
+    // }
   }
 
   /* -------------------------------------------------------------------
@@ -4222,7 +4412,27 @@ export class ComposerSuiteController {
     });
     folBtn.title = 'Follow playhead';
 
-    rightRail.append(palBtn, folBtn);
+    const gainLabel = el('span', 'text-[9px] font-mono text-zinc-400 tabular-nums leading-none');
+    gainLabel.textContent = `${this.settings.spectrumGain.toFixed(1)}x`;
+    const gainSlider = document.createElement('input');
+    gainSlider.type = 'range';
+    gainSlider.min = '0.25';
+    gainSlider.max = '4.0';
+    gainSlider.step = '0.05';
+    gainSlider.value = String(this.settings.spectrumGain);
+    gainSlider.title = 'Spectrogram Gain';
+    gainSlider.setAttribute('aria-label', 'Spectrogram Gain');
+    gainSlider.className = 'w-14 h-3 accent-amber-500 cursor-pointer -rotate-90 my-5';
+    gainSlider.addEventListener('input', () => {
+      const val = Number.parseFloat(gainSlider.value);
+      if (!Number.isFinite(val)) return;
+      this.settings.spectrumGain = val;
+      gainLabel.textContent = `${val.toFixed(1)}x`;
+      saveComposerSettings(this.settings);
+      this.drawBottomSpectrogram();
+    });
+
+    rightRail.append(palBtn, folBtn, gainSlider, gainLabel);
     body.append(leftRail, center, rightRail);
     this.resizeSpectrogramCanvas();
   }
@@ -4455,5 +4665,652 @@ export class ComposerSuiteController {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(px, 0, 2, H);
     }
+  }
+
+  public openTrashModal(container: HTMLElement | null, ribbon: HTMLElement | null): void {
+    const overlay = el('div', 'fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4');
+    const card = el('div', 'w-full max-w-lg rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shadow-2xl overflow-hidden');
+    const header = el('div', 'px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between');
+    header.appendChild(el('h3', 'text-sm font-semibold text-zinc-900 dark:text-zinc-100', `Deleted-Line Trash Bin (${this.deletedLinesTrash.length})`));
+    const closeBtn = btn('✕', 'studio-btn-ghost w-7 h-7 rounded-lg text-xs', () => overlay.remove());
+    header.appendChild(closeBtn);
+
+    const body = el('div', 'p-4 max-h-[340px] overflow-y-auto space-y-2');
+    if (this.deletedLinesTrash.length === 0) {
+      body.appendChild(el('p', 'text-xs text-zinc-500 text-center py-6', 'Trash is empty.'));
+    } else {
+      this.deletedLinesTrash.forEach((entry, tIdx) => {
+        const row = el('div', 'flex items-center justify-between gap-3 p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50');
+        const info = el('div', 'min-w-0 flex-1');
+        const txt = entry.line.plainText || entry.line.words.map((w) => w.arabic).join(' ') || '(empty line)';
+        info.appendChild(el('div', 'text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate', txt));
+        info.appendChild(
+          el(
+            'div',
+            'text-[10px] font-mono text-zinc-500',
+            `Was line #${entry.originalIndex + 1} · ${entry.line.begin || '--:--'} → ${entry.line.end || '--:--'}`,
+          ),
+        );
+        const restoreBtn = btn('Restore', 'studio-btn-primary px-2.5 py-1 rounded-md text-[11px] font-semibold shrink-0', () => {
+          const lines = this.host.getLines();
+          const insertAt = Math.max(0, Math.min(lines.length, entry.originalIndex));
+          lines.splice(insertAt, 0, structuredClone(entry.line));
+          lines.forEach((l, k) => {
+            l.index = k;
+            l.key = `L${k + 1}`;
+          });
+          this.deletedLinesTrash.splice(tIdx, 1);
+          this.editSelectedLineIdx = insertAt;
+          this.editSelectedLineIndices = new Set([insertAt]);
+          this.host.notifyLinesMutated();
+          overlay.remove();
+          this.renderEditMode(container, ribbon);
+          this.host.showToast('Restored deleted line');
+        });
+        row.append(info, restoreBtn);
+        body.appendChild(row);
+      });
+    }
+
+    const footer = el('div', 'px-4 py-2.5 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between');
+    const clearBtn = btn('Empty Trash', 'studio-btn-secondary px-3 py-1 rounded-md text-xs font-medium text-rose-600 dark:text-rose-400', () => {
+      this.deletedLinesTrash = [];
+      overlay.remove();
+      this.renderEditMode(container, ribbon);
+    });
+    clearBtn.disabled = this.deletedLinesTrash.length === 0;
+    footer.append(clearBtn, btn('Close', 'studio-btn-secondary px-3 py-1 rounded-md text-xs font-medium', () => overlay.remove()));
+
+    card.append(header, body, footer);
+    overlay.appendChild(card);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) overlay.remove();
+    });
+    document.body.appendChild(overlay);
+  }
+
+  public openSnapshotsModal(container: HTMLElement | null, ribbon: HTMLElement | null): void {
+    const overlay = el('div', 'fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4');
+    const card = el('div', 'w-full max-w-lg rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shadow-2xl overflow-hidden');
+    const header = el('div', 'px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between');
+    header.appendChild(el('h3', 'text-sm font-semibold text-zinc-900 dark:text-zinc-100', `Local Snapshots (${this.snapshots.length})`));
+    header.appendChild(btn('✕', 'studio-btn-ghost w-7 h-7 rounded-lg text-xs', () => overlay.remove()));
+
+    const createBar = el('div', 'p-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center gap-2');
+    const labelInp = el('input', 'studio-input flex-1 rounded-md px-2.5 py-1 text-xs');
+    labelInp.placeholder = 'Checkpoint name (e.g. Before Chorus Re-time)';
+    const saveBtn = btn('Save Checkpoint', 'studio-btn-primary px-3 py-1 rounded-md text-xs font-semibold shrink-0', () => {
+      const lines = this.host.getLines();
+      this.snapshots.unshift({
+        id: `snap_${Date.now()}`,
+        label: labelInp.value.trim() || `Checkpoint #${this.snapshots.length + 1}`,
+        createdAt: Date.now(),
+        lines: structuredClone(lines),
+      });
+      if (this.snapshots.length > 25) this.snapshots.length = 25;
+      overlay.remove();
+      this.renderEditMode(container, ribbon);
+      this.openSnapshotsModal(container, ribbon);
+    });
+    createBar.append(labelInp, saveBtn);
+
+    const body = el('div', 'p-4 max-h-[300px] overflow-y-auto space-y-2');
+    if (this.snapshots.length === 0) {
+      body.appendChild(el('p', 'text-xs text-zinc-500 text-center py-6', 'No snapshots saved yet.'));
+    } else {
+      this.snapshots.forEach((snap) => {
+        const row = el('div', 'flex items-center justify-between gap-3 p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50');
+        const info = el('div', 'min-w-0 flex-1');
+        info.appendChild(el('div', 'text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate', snap.label));
+        info.appendChild(
+          el(
+            'div',
+            'text-[10px] font-mono text-zinc-500',
+            `${new Date(snap.createdAt).toLocaleTimeString()} · ${snap.lines.length} lines`,
+          ),
+        );
+        const restoreBtn = btn('Restore', 'studio-btn-secondary px-2.5 py-1 rounded-md text-[11px] font-semibold shrink-0', () => {
+          const lines = this.host.getLines();
+          lines.splice(0, lines.length, ...structuredClone(snap.lines));
+          this.host.notifyLinesMutated();
+          overlay.remove();
+          this.renderEditMode(container, ribbon);
+          this.host.showToast(`Restored "${snap.label}"`);
+        });
+        row.append(info, restoreBtn);
+        body.appendChild(row);
+      });
+    }
+
+    card.append(header, createBar, body);
+    overlay.appendChild(card);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) overlay.remove();
+    });
+    document.body.appendChild(overlay);
+  }
+
+  public openBatchQueueModal(): void {
+    const saveQueue = () => {
+      try {
+        localStorage.setItem('lyricsflow.batchQueue.v1', JSON.stringify(this.batchQueue));
+      } catch {}
+    };
+    const overlay = el('div', 'fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4');
+    const card = el('div', 'w-full max-w-xl rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shadow-2xl overflow-hidden');
+    const header = el('div', 'px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between');
+    const doneCount = this.batchQueue.filter((t) => t.status === 'Done').length;
+    header.appendChild(el('h3', 'text-sm font-semibold text-zinc-900 dark:text-zinc-100', `Batch TTML Queue (${doneCount}/${this.batchQueue.length} Done)`));
+    header.appendChild(btn('✕', 'studio-btn-ghost w-7 h-7 rounded-lg text-xs', () => overlay.remove()));
+
+    const addBar = el('div', 'p-3 border-b border-zinc-200 dark:border-zinc-800 space-y-2');
+    const pasteArea = el('textarea', 'studio-input w-full rounded-md px-2.5 py-1.5 text-xs font-mono h-16 resize-none');
+    pasteArea.placeholder = 'Paste track list (one per line: "Artist - Title" or "Title")';
+    const addBtn = btn('Add Tracks to Queue', 'studio-btn-primary px-3 py-1 rounded-md text-xs font-semibold', () => {
+      const rawLines = pasteArea.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      rawLines.forEach((raw) => {
+        const parts = raw.split(/\s+-\s+/);
+        const artist = parts.length > 1 ? parts[0]!.trim() : '';
+        const title = parts.length > 1 ? parts.slice(1).join(' - ').trim() : raw;
+        this.batchQueue.push({
+          id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          title,
+          artist,
+          trackNumber: String(this.batchQueue.length + 1).padStart(2, '0'),
+          status: 'Pending',
+        });
+      });
+      saveQueue();
+      overlay.remove();
+      this.openBatchQueueModal();
+    });
+    addBar.append(pasteArea, addBtn);
+
+    const body = el('div', 'p-4 max-h-[300px] overflow-y-auto space-y-2');
+    if (this.batchQueue.length === 0) {
+      body.appendChild(el('p', 'text-xs text-zinc-500 text-center py-6', 'No tracks in queue yet.'));
+    } else {
+      this.batchQueue.forEach((item, idx) => {
+        const row = el('div', 'flex items-center justify-between gap-2 p-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50');
+        const info = el('div', 'min-w-0 flex-1');
+        info.appendChild(el('div', 'text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate', `${item.trackNumber}. ${item.artist ? `${item.artist} — ` : ''}${item.title}`));
+        const statusSel = el('select', 'studio-input rounded px-1.5 py-0.5 text-[11px]');
+        (['Pending', 'In Progress', 'Timed', 'Romanized', 'Done'] as const).forEach((st) => {
+          const opt = document.createElement('option');
+          opt.value = st;
+          opt.textContent = st;
+          if (item.status === st) opt.selected = true;
+          statusSel.appendChild(opt);
+        });
+        statusSel.addEventListener('change', () => {
+          item.status = statusSel.value as typeof item.status;
+          saveQueue();
+        });
+        const delBtn = btn('✕', 'studio-btn-ghost w-6 h-6 rounded text-[11px] text-rose-500', () => {
+          this.batchQueue.splice(idx, 1);
+          saveQueue();
+          overlay.remove();
+          this.openBatchQueueModal();
+        });
+        row.append(info, statusSel, delBtn);
+        body.appendChild(row);
+      });
+    }
+
+    card.append(header, addBar, body);
+    overlay.appendChild(card);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) overlay.remove();
+    });
+    document.body.appendChild(overlay);
+  }
+
+  public getSessionStats(): { elapsedMin: number; wordsTimed: number; wpm: number } {
+    const elapsedMin = Math.max(1 / 60, (Date.now() - this.sessionStartMs) / 60000);
+    return {
+      elapsedMin: Math.floor(elapsedMin),
+      wordsTimed: this.sessionWordsTimed,
+      wpm: Math.round(this.sessionWordsTimed / elapsedMin),
+    };
+  }
+
+  public setUiLocale(locale: 'en' | 'ar' | 'ja' | 'ko' | 'es'): void {
+    this.uiLocale = locale;
+    try {
+      localStorage.setItem('lyricsflow.uiLocale.v1', locale);
+    } catch {}
+    document.documentElement.lang = locale;
+    document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr';
+    const labels: Record<typeof locale, string> = {
+      en: 'Interface language: English',
+      ar: 'لغة الواجهة: العربية (RTL)',
+      ja: '表示言語: 日本語',
+      ko: '인터페이스 언어: 한국어',
+      es: 'Idioma de la interfaz: Español',
+    };
+    this.host.showToast(labels[locale]);
+  }
+
+  public openPreferencesModal(container: HTMLElement | null = null, ribbon: HTMLElement | null = null): void {
+    const sections = [
+      { id: 'general', label: 'General' },
+      { id: 'syncing', label: 'Syncing' },
+      { id: 'audio', label: 'Audio & spectrogram' },
+      { id: 'backup', label: 'Backup' },
+      { id: 'shortcuts', label: 'Shortcuts' },
+      { id: 'changelog', label: 'Changelog' },
+      { id: 'about', label: 'About' },
+    ] as const;
+    let activeTab: (typeof sections)[number]['id'] = 'general';
+    let searchQuery = '';
+
+    const overlay = el('div', 'fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4');
+    const modal = el('div', 'w-full max-w-4xl h-[560px] rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121215] shadow-2xl flex overflow-hidden');
+
+    // Left Sidebar
+    const sidebar = el('div', 'w-56 shrink-0 border-r border-zinc-200 dark:border-zinc-800/80 bg-zinc-50 dark:bg-[#0e0e11] p-3 flex flex-col gap-2');
+    sidebar.appendChild(el('div', 'px-2 pt-1 pb-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100', 'Preferences'));
+    const searchInp = el('input', 'studio-input w-full rounded-lg px-2.5 py-1.5 text-xs mb-1');
+    searchInp.placeholder = 'Search settings';
+    sidebar.appendChild(searchInp);
+
+    const navList = el('div', 'flex-1 overflow-y-auto space-y-0.5');
+    sidebar.appendChild(navList);
+
+    // Right Content
+    const main = el('div', 'flex-1 flex flex-col min-w-0');
+    const topBar = el('div', 'px-6 py-4 border-b border-zinc-200 dark:border-zinc-800/80 flex items-center justify-between');
+    const heading = el('h2', 'text-lg font-semibold text-zinc-900 dark:text-zinc-100', 'General');
+    topBar.append(heading, btn('✕', 'studio-btn-ghost w-7 h-7 rounded-lg text-xs', () => overlay.remove()));
+    const content = el('div', 'flex-1 overflow-y-auto p-6 space-y-3');
+    main.append(topBar, content);
+
+    const makeCard = (title: string, desc: string, control: HTMLElement) => {
+      const card = el('div', 'flex items-center justify-between gap-4 p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800/80 bg-zinc-50/50 dark:bg-zinc-900/40');
+      const info = el('div', 'min-w-0 flex-1');
+      info.appendChild(el('div', 'text-xs font-semibold text-zinc-900 dark:text-zinc-100', title));
+      info.appendChild(el('div', 'text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5', desc));
+      card.append(info, control);
+      return card;
+    };
+
+    const renderContent = () => {
+      content.replaceChildren();
+      const q = searchQuery.trim().toLowerCase();
+      const tabObj = sections.find((s) => s.id === activeTab)!;
+      heading.textContent = q ? `Search: "${searchQuery}"` : tabObj.label;
+
+      const addIfMatch = (title: string, desc: string, control: HTMLElement, tab: typeof activeTab) => {
+        if (q) {
+          if (!title.toLowerCase().includes(q) && !desc.toLowerCase().includes(q)) return;
+        } else if (activeTab !== tab) {
+          return;
+        }
+        content.appendChild(makeCard(title, desc, control));
+      };
+
+      // General
+      const langSel = el('select', 'studio-input rounded-md px-2 py-1 text-xs');
+      (
+        [
+          ['en', 'English'],
+          ['ar', 'العربية (RTL)'],
+          ['ja', '日本語'],
+          ['ko', '한국어'],
+          ['es', 'Español'],
+        ] as const
+      ).forEach(([val, lbl]) => {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = lbl;
+        if (this.uiLocale === val) opt.selected = true;
+        langSel.appendChild(opt);
+      });
+      langSel.addEventListener('change', () => {
+        this.setUiLocale(langSel.value as typeof this.uiLocale);
+      });
+      addIfMatch('Interface language', 'Select the language for the interface (supports RTL for Arabic).', langSel, 'general');
+
+      addIfMatch(
+        'Glossary Mode',
+        'Show plain-language explanations when hovering TTML badges.',
+        btn(this.glossaryMode ? 'Enabled' : 'Disabled', this.glossaryMode ? 'studio-btn-primary px-3 py-1 rounded-md text-xs' : 'studio-btn-secondary px-3 py-1 rounded-md text-xs', () => {
+          this.glossaryMode = !this.glossaryMode;
+          renderContent();
+          if (container) this.renderEditMode(container, ribbon);
+        }),
+        'general',
+      );
+
+      addIfMatch(
+        'Interactive Tour',
+        'Walk through importing, manual romanization, and Time/Sync shortcuts.',
+        btn('Launch Tour', 'studio-btn-secondary px-3 py-1 rounded-md text-xs', () => {
+          overlay.remove();
+          this.openOnboardingTour();
+        }),
+        'general',
+      );
+
+      // Syncing
+      const minDurInp = el('input', 'studio-input w-20 rounded-md px-2 py-1 text-xs font-mono text-right');
+      minDurInp.type = 'number';
+      minDurInp.value = String(this.settings.syncMinWordDurMs);
+      minDurInp.addEventListener('change', () => {
+        const v = Number(minDurInp.value);
+        if (Number.isFinite(v) && v >= 20) {
+          this.settings.syncMinWordDurMs = v;
+          saveComposerSettings(this.settings);
+        }
+      });
+      addIfMatch('Minimum word duration (ms)', 'Shortest allowed duration when tapping or holding a word.', minDurInp, 'syncing');
+
+      const prerollInp = el('input', 'studio-input w-20 rounded-md px-2 py-1 text-xs font-mono text-right');
+      prerollInp.type = 'number';
+      prerollInp.step = '0.1';
+      prerollInp.value = String(this.settings.syncRedoPrerollSec);
+      prerollInp.addEventListener('change', () => {
+        const v = Number(prerollInp.value);
+        if (Number.isFinite(v) && v >= 0) {
+          this.settings.syncRedoPrerollSec = v;
+          saveComposerSettings(this.settings);
+        }
+      });
+      addIfMatch('Redo preroll (sec)', 'Seconds to rewind before the target word when Alt+Clicking.', prerollInp, 'syncing');
+
+      // Audio & spectrogram
+      const gainInp = el('input', 'studio-input w-20 rounded-md px-2 py-1 text-xs font-mono text-right');
+      gainInp.type = 'number';
+      gainInp.step = '0.1';
+      gainInp.min = '0.25';
+      gainInp.max = '4';
+      gainInp.value = String(this.settings.spectrumGain);
+      gainInp.addEventListener('change', () => {
+        const v = Number(gainInp.value);
+        if (Number.isFinite(v) && v >= 0.25 && v <= 4) {
+          this.settings.spectrumGain = v;
+          saveComposerSettings(this.settings);
+          this.drawBottomSpectrogram();
+        }
+      });
+      addIfMatch('Spectrogram gain', 'Brightness multiplier for the bottom spectrogram (0.25x – 4.0x).', gainInp, 'audio');
+
+      // Backup
+      addIfMatch(
+        'Local Snapshots',
+        `${this.snapshots.length} checkpoint(s) saved in this session.`,
+        btn('Manage Snapshots', 'studio-btn-secondary px-3 py-1 rounded-md text-xs', () => {
+          overlay.remove();
+          this.openSnapshotsModal(container, ribbon);
+        }),
+        'backup',
+      );
+      addIfMatch(
+        'Deleted-Line Trash Bin',
+        `${this.deletedLinesTrash.length} deleted line(s) available to restore.`,
+        btn('Open Trash', 'studio-btn-secondary px-3 py-1 rounded-md text-xs', () => {
+          overlay.remove();
+          this.openTrashModal(container, ribbon);
+        }),
+        'backup',
+      );
+
+      // Shortcuts
+      if (!q && activeTab === 'shortcuts') {
+        const shortcuts = [
+          ['F', 'Tap next word / syllable'],
+          ['G', 'Hold-to-sing current word'],
+          ['H', 'End current word & stop'],
+          ['Alt + Click', 'Seek audio to clicked word'],
+          ['Ctrl/Cmd + Z / Y', 'Undo / Redo'],
+          ['Ctrl/Cmd + C / V / D', 'Copy / Paste / Duplicate selected lines'],
+          ['Shift + Click / Drag', 'Select multiple lines'],
+        ];
+        shortcuts.forEach(([key, desc]) => {
+          const kbd = el('kbd', 'px-2 py-1 rounded bg-zinc-200 dark:bg-zinc-800 font-mono text-[11px]', key);
+          content.appendChild(makeCard(desc!, 'Keyboard shortcut', kbd));
+        });
+      }
+
+      // Changelog
+      if (!q && activeTab === 'changelog') {
+        content.appendChild(
+          makeCard(
+            'v3.0.0-alpha.1 — Latest',
+            'Added Batch TTML Queue, Deleted-Line Trash Bin, Local Snapshots, Filter View, Manual TTML Romanization, and Preferences.',
+            el('span', 'px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 text-[11px] font-medium', 'Latest'),
+          ),
+        );
+      }
+
+      // About
+      if (!q && activeTab === 'about') {
+        content.appendChild(
+          makeCard(
+            'LyricsFlow TTML Composer',
+            '100% client-side TypeScript + Vite + Tailwind CSS studio for word-by-word TTML & Arabic/multilingual romanization.',
+            el('span', 'text-xs font-mono text-zinc-500', 'v3.0.0-alpha.1'),
+          ),
+        );
+      }
+    };
+
+    const renderNav = () => {
+      navList.replaceChildren();
+      sections.forEach((sec) => {
+        const active = sec.id === activeTab && !searchQuery;
+        const item = btn(
+          sec.label,
+          `w-full text-left px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+            active
+              ? 'bg-zinc-200/80 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100'
+              : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/40 dark:hover:bg-zinc-800/40'
+          }`,
+          () => {
+            activeTab = sec.id;
+            searchQuery = '';
+            searchInp.value = '';
+            renderNav();
+            renderContent();
+          },
+        );
+        navList.appendChild(item);
+      });
+    };
+
+    searchInp.addEventListener('input', () => {
+      searchQuery = searchInp.value;
+      renderNav();
+      renderContent();
+    });
+
+    renderNav();
+    renderContent();
+
+    modal.append(sidebar, main);
+    overlay.appendChild(modal);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) overlay.remove();
+    });
+    document.body.appendChild(overlay);
+  }
+
+  public openOnboardingTour(): void {
+    const steps = [
+      {
+        title: '1. Import or Paste TTML',
+        body: 'Drop a .ttml, .lrc, or .srt file, or paste lyrics directly. Imported TTML keeps its original text without forced romanization.',
+      },
+      {
+        title: '2. Romanize Manually When Ready',
+        body: 'Use the Romanize menu to pick your Arabic dialect or script style, and click Reprocess only when you want transliteration applied.',
+      },
+      {
+        title: '3. Precision Time / Sync Mode',
+        body: 'Press F to tap each syllable, G to hold-to-sing, and H to end & stop. Click any word to select it without seeking your audio.',
+      },
+      {
+        title: '4. Timeline & Spectrogram',
+        body: 'Drag word edges to fine-tune timing, or use Ctrl+Wheel to zoom into the spectrogram.',
+      },
+      {
+        title: '5. Batch Queue & Snapshots',
+        body: 'Open Tools ▾ in the Edit ribbon to manage your Batch TTML Queue, save local Snapshots, or recover deleted lines from Trash.',
+      },
+    ];
+    let idx = 0;
+    const overlay = el('div', 'fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4');
+    const card = el('div', 'w-full max-w-md rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shadow-2xl overflow-hidden');
+    const header = el('div', 'px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between');
+    const titleEl = el('h3', 'text-sm font-semibold text-zinc-900 dark:text-zinc-100', steps[0]!.title);
+    header.append(titleEl, btn('✕', 'studio-btn-ghost w-7 h-7 rounded-lg text-xs', () => overlay.remove()));
+
+    const bodyEl = el('p', 'p-5 text-xs leading-relaxed text-zinc-600 dark:text-zinc-300', steps[0]!.body);
+    const footer = el('div', 'px-5 py-3 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between');
+    const stepIndicator = el('span', 'text-[11px] font-mono text-zinc-500', `1 / ${steps.length}`);
+    const nextBtn = btn('Next →', 'studio-btn-primary px-3 py-1 rounded-md text-xs font-semibold', () => {
+      if (idx + 1 >= steps.length) {
+        try {
+          localStorage.setItem('lyricsflow.tourDone.v1', '1');
+        } catch {}
+        overlay.remove();
+        return;
+      }
+      idx++;
+      titleEl.textContent = steps[idx]!.title;
+      bodyEl.textContent = steps[idx]!.body;
+      stepIndicator.textContent = `${idx + 1} / ${steps.length}`;
+      if (idx === steps.length - 1) nextBtn.textContent = 'Finish';
+    });
+    const skipBtn = btn('Skip', 'studio-btn-secondary px-2.5 py-1 rounded-md text-xs font-medium', () => {
+      try {
+        localStorage.setItem('lyricsflow.tourDone.v1', '1');
+      } catch {}
+      overlay.remove();
+    });
+    const actions = el('div', 'flex items-center gap-2');
+    actions.append(skipBtn, nextBtn);
+    footer.append(stepIndicator, actions);
+
+    card.append(header, bodyEl, footer);
+    overlay.appendChild(card);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) overlay.remove();
+    });
+    document.body.appendChild(overlay);
+  }
+
+  public copySelectedLine(): boolean {
+    const lines = this.host.getLines();
+    const indices =
+      this.editSelectedLineIndices.size > 0
+        ? Array.from(this.editSelectedLineIndices).sort((a, b) => a - b)
+        : [this.editSelectedLineIdx];
+    const selected = indices.map((i) => lines[i]).filter((l): l is NonNullable<typeof l> => Boolean(l));
+    if (selected.length === 0) return false;
+    this.lineClipboard = selected.map((l) => structuredClone(l));
+    const text = selected.map((l) => l.plainText || l.words.map((w) => w.arabic).join(' ')).join('\n');
+    if (text && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).catch(() => {});
+    }
+    this.host.showToast(selected.length === 1 ? 'Copied line' : `Copied ${selected.length} lines`);
+    return true;
+  }
+
+  public pasteLine(): boolean {
+    if (!this.lineClipboard || this.lineClipboard.length === 0) return false;
+    const lines = this.host.getLines();
+    const insertAt = Math.min(lines.length, this.editSelectedLineIdx + 1);
+    const clones = this.lineClipboard.map((l) => structuredClone(l));
+    lines.splice(insertAt, 0, ...clones);
+    lines.forEach((l, k) => {
+      l.index = k;
+      l.key = `L${k + 1}`;
+    });
+    this.editSelectedLineIdx = insertAt;
+    this.editSelectedLineIndices = new Set(clones.map((_, offset) => insertAt + offset));
+    this.editSelectedWordIdx = 0;
+    this.host.notifyLinesMutated();
+    if (this.editContainerRef && this.editRibbonRef) {
+      this.renderEditMode(this.editContainerRef, this.editRibbonRef);
+    }
+    this.host.showToast(clones.length === 1 ? 'Pasted line' : `Pasted ${clones.length} lines`);
+    return true;
+  }
+
+  public duplicateSelectedLine(): boolean {
+    const lines = this.host.getLines();
+    const indices =
+      this.editSelectedLineIndices.size > 0
+        ? Array.from(this.editSelectedLineIndices).sort((a, b) => a - b)
+        : [this.editSelectedLineIdx];
+    const selected = indices.map((i) => lines[i]).filter((l): l is NonNullable<typeof l> => Boolean(l));
+    if (selected.length === 0) return false;
+    const insertAt = Math.max(...indices) + 1;
+    const clones = selected.map((l) => structuredClone(l));
+    lines.splice(insertAt, 0, ...clones);
+    lines.forEach((l, k) => {
+      l.index = k;
+      l.key = `L${k + 1}`;
+    });
+    this.editSelectedLineIdx = insertAt;
+    this.editSelectedLineIndices = new Set(clones.map((_, offset) => insertAt + offset));
+    this.editSelectedWordIdx = 0;
+    this.host.notifyLinesMutated();
+    if (this.editContainerRef && this.editRibbonRef) {
+      this.renderEditMode(this.editContainerRef, this.editRibbonRef);
+    }
+    this.host.showToast(clones.length === 1 ? 'Duplicated line' : `Duplicated ${clones.length} lines`);
+    return true;
+  }
+
+  public deleteSelectedLine(): boolean {
+    const lines = this.host.getLines();
+    const indices = (
+      this.editSelectedLineIndices.size > 0
+        ? Array.from(this.editSelectedLineIndices)
+        : [this.editSelectedLineIdx]
+    )
+      .filter((i) => i >= 0 && i < lines.length)
+      .sort((a, b) => b - a);
+    if (indices.length === 0) return false;
+    for (const i of indices) {
+      const removed = lines.splice(i, 1)[0];
+      if (removed) {
+        this.deletedLinesTrash.unshift({
+          line: structuredClone(removed),
+          originalIndex: i,
+          deletedAt: Date.now(),
+        });
+        if (this.deletedLinesTrash.length > 50) this.deletedLinesTrash.length = 50;
+      }
+    }
+    lines.forEach((l, k) => {
+      l.index = k;
+      l.key = `L${k + 1}`;
+    });
+    this.editSelectedLineIdx = Math.max(0, Math.min(lines.length - 1, indices[indices.length - 1]!));
+    this.editSelectedLineIndices = lines.length > 0 ? new Set([this.editSelectedLineIdx]) : new Set();
+    this.editSelectedWordIdx = 0;
+    this.host.notifyLinesMutated();
+    if (this.editContainerRef && this.editRibbonRef) {
+      this.renderEditMode(this.editContainerRef, this.editRibbonRef);
+    }
+    this.host.showToast(indices.length === 1 ? 'Deleted line' : `Deleted ${indices.length} lines`);
+    return true;
+  }
+
+  public moveLineSelection(delta: number): boolean {
+    const lines = this.host.getLines();
+    if (lines.length === 0) return false;
+    const next = Math.max(0, Math.min(lines.length - 1, this.editSelectedLineIdx + delta));
+    if (next === this.editSelectedLineIdx) return false;
+    this.editSelectedLineIdx = next;
+    this.editSelectedLineIndices = new Set([next]);
+    this.editSelectedWordIdx = 0;
+    if (this.editContainerRef && this.editRibbonRef) {
+      this.renderEditMode(this.editContainerRef, this.editRibbonRef);
+    }
+    return true;
   }
 }

@@ -372,7 +372,8 @@ function focusLineAt(idx: number, seekToLine = true): void {
   const targetRow = rows[focusedLineIdx] as HTMLElement | undefined;
   if (targetRow) {
     targetRow.classList.add('ring-1', 'ring-inset', 'ring-zinc-900/35', 'dark:ring-zinc-100/35');
-    targetRow.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    // Auto-scroll disabled
+    // targetRow.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
   if (seekToLine) {
     const line = state.processedLines[focusedLineIdx];
@@ -705,7 +706,40 @@ function loadTTMLString(xmlStr: string, fileName = 'lyrics.ttml'): boolean {
     updateAgentsBadge();
     updateSelectModeUI();
     updateLanguageInspectorUI();
-    reprocess();
+    state.processedLines = parsed.lines.map((line) => ({
+      ...line,
+      words: line.words.map((w) => ({
+        ...w,
+        latin: '',
+        roman: '',
+        tags: new Set<string>(),
+        spanLatin: w.spans.map(() => ''),
+        edited: false,
+      })),
+    }));
+    state.outputXml = parsed.rawXml;
+    if (els.outputXmlArea) els.outputXmlArea.value = state.outputXml;
+    if (rendererController) {
+      rendererController.loadTTML(state.outputXml);
+    }
+    renderBatchAgentOptions();
+    renderLyricsPanel();
+    if (state.activeTab === 'edit') {
+      composerSuite.renderEditMode(
+        document.getElementById('panelEdit'),
+        document.getElementById('ribbonEditGroup'),
+      );
+    } else if (state.activeTab === 'sync') {
+      composerSuite.renderSyncMode(
+        document.getElementById('panelSync'),
+        document.getElementById('ribbonSyncGroup'),
+      );
+    } else if (state.activeTab === 'timeline') {
+      composerSuite.renderTimelineDock(
+        document.getElementById('panelTimeline'),
+        document.getElementById('ribbonTimelineGroup'),
+      );
+    }
     return true;
   } catch (err) {
     showError(err instanceof Error ? err.message : String(err));
@@ -1357,6 +1391,31 @@ function renderDictList(): void {
 /* =====================================================================
  * 15. DIALECT PICKER, CLIPBOARD, DOWNLOAD & THEME
  * ===================================================================== */
+const DIALECT_TIPS: Record<string, string> = {
+  khaleeji: 'Khaleeji tip: ق often becomes "g", and كـ/تشـ kaskasa options are available below.',
+  egyptian: 'Egyptian tip: ج is romanized as "g" (gamīl), and ق often softens to a glottal stop.',
+  levantine: 'Levantine tip: ة at word ends typically softens to "-e" or "-a" depending on context.',
+  iraqi: 'Iraqi tip: ق often becomes "g" and كـ may palatalize to "ch" in colloquial words.',
+  maghrebi: 'Maghrebi tip: Short vowels drop frequently at word starts; check consonant clusters.',
+  fusha: 'Fusha tip: Full classical vowelization and sun-letter assimilation are applied.',
+};
+
+export function formatExportFilename(
+  template: string,
+  meta: { artist?: string; title?: string; trackNumber?: string | number },
+  ext: string,
+): string {
+  const artist = sanitizeFileBase(meta.artist || 'Unknown Artist');
+  const title = sanitizeFileBase(meta.title || 'lyrics');
+  const trackNumber = String(meta.trackNumber ?? '01').padStart(2, '0');
+  const base = (template || '{artist} - {title}')
+    .replace(/\{artist\}/gi, artist)
+    .replace(/\{title\}/gi, title)
+    .replace(/\{trackNumber\}/gi, trackNumber)
+    .trim();
+  return `${sanitizeFileBase(base || title)}.${ext.replace(/^\./, '')}`;
+}
+
 function renderDialectPicker(): void {
   if (!els.dialectPicker) return;
   els.dialectPicker.replaceChildren();
@@ -1381,6 +1440,8 @@ function renderDialectPicker(): void {
       els.wrapGulfKaskasa?.classList.toggle('hidden', d.id !== 'khaleeji');
       renderDialectPicker();
       reprocess();
+      const tip = DIALECT_TIPS[d.id];
+      if (tip) showToast(tip);
     });
     els.dialectPicker?.appendChild(btn);
   });
@@ -2057,7 +2118,7 @@ function getPaletteActions() {
     { id: 'modal.projects', label: 'Projects, Crash Recovery & Songs Queue', category: 'Project', run: () => composerModals.openProjectsModal() },
     { id: 'modal.regex', label: 'Custom Regex Pronunciation Rules', category: 'Tools', run: () => composerSuite.openRegexRulesModal() },
     { id: 'modal.tour', label: 'Interactive 60-Second Walkthrough', category: 'Tools', run: () => openOnboardingTour() },
-    { id: 'modal.settings', label: 'Preferences & Keyboard Shortcuts', category: 'Tools', run: () => composerModals.openSettingsAndConverterModal('general') },
+    { id: 'modal.settings', label: 'Preferences & Keyboard Shortcuts', category: 'Tools', run: () => composerSuite.openPreferencesModal(document.getElementById('panelEdit'), document.getElementById('ribbonEditGroup')) },
     { id: 'modal.converter', label: 'Quick Format Converter (LRC / SRT / QRC)', category: 'Tools', run: () => composerModals.openSettingsAndConverterModal('converter') },
     { id: 'save.ttml', label: 'Save TTML (Direct File System / Download)', category: 'Export', shortcut: 'Ctrl+S', run: () => void composerSuite.saveTTMLWithProfile(false) },
     { id: 'export.ass', label: 'Export ASS/SSA Karaoke (.ass)', category: 'Export', run: () => composerSuite.exportFormat('ass') },
@@ -2217,8 +2278,12 @@ function bindComposerUI(): void {
   document.getElementById('btnOpenValidator')?.addEventListener('click', () => composerModals.openValidatorModal());
   document.getElementById('btnOpenRegexRules')?.addEventListener('click', () => composerSuite.openRegexRulesModal());
   document.getElementById('btnOpenTour')?.addEventListener('click', () => openOnboardingTour());
-  document.getElementById('btnOpenSettings')?.addEventListener('click', () => composerModals.openSettingsAndConverterModal());
-  document.getElementById('btnMenuSettings')?.addEventListener('click', () => composerModals.openSettingsAndConverterModal());
+  document.getElementById('btnOpenSettings')?.addEventListener('click', () =>
+    composerSuite.openPreferencesModal(document.getElementById('panelEdit'), document.getElementById('ribbonEditGroup')),
+  );
+  document.getElementById('btnMenuSettings')?.addEventListener('click', () =>
+    composerSuite.openPreferencesModal(document.getElementById('panelEdit'), document.getElementById('ribbonEditGroup')),
+  );
   document.getElementById('btnOpenPalette')?.addEventListener('click', () => composerModals.openCommandPalette(getPaletteActions()));
 
   document.addEventListener('keydown', (e) => {
@@ -2248,9 +2313,61 @@ function bindComposerUI(): void {
     if (
       target instanceof HTMLInputElement ||
       target instanceof HTMLTextAreaElement ||
-      target instanceof HTMLSelectElement
+      target instanceof HTMLSelectElement ||
+      target?.isContentEditable
     ) {
       return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+        return;
+      }
+      if (k === 'y' || (k === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        redo();
+        return;
+      }
+      if (k === 'c' && !window.getSelection()?.toString()) {
+        if (composerSuite.copySelectedLine()) {
+          e.preventDefault();
+          return;
+        }
+      }
+      if (k === 'v') {
+        if (composerSuite.pasteLine()) {
+          e.preventDefault();
+          return;
+        }
+      }
+      if (k === 'd') {
+        if (composerSuite.duplicateSelectedLine()) {
+          e.preventDefault();
+          return;
+        }
+      }
+    }
+
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (composerSuite.deleteSelectedLine()) {
+          e.preventDefault();
+          return;
+        }
+      } else if (e.key === 'ArrowUp') {
+        if (composerSuite.moveLineSelection(-1)) {
+          e.preventDefault();
+          return;
+        }
+      } else if (e.key === 'ArrowDown') {
+        if (composerSuite.moveLineSelection(1)) {
+          e.preventDefault();
+          return;
+        }
+      }
     }
     if (state.activeTab === 'sync' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = e.key.toLowerCase();
