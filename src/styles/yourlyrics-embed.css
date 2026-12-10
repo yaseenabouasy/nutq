@@ -2312,3 +2312,41 @@ body.has-developer-bounds :is(.lyrics-word, .lyrics-background-word) { outline: 
     transition: none;
   }
 }
+
+/* Renderer Themes */
+.yourlyrics-stage[data-renderer-theme="apple-dark"] {
+  background: #141417;
+  color: #f4f4f5;
+  --lyrics-color: #f4f4f5;
+  --lyrics-fill-bright: #ffffff;
+}
+
+.yourlyrics-stage[data-renderer-theme="light"] {
+  background: #f7f7f6;
+  color: #18181a;
+  --lyrics-color: #18181a;
+  --lyrics-fill-bright: #09090b;
+  --dark-mask-alpha: 0.45;
+}
+
+.yourlyrics-stage[data-renderer-theme="neon"] {
+  background: radial-gradient(circle at 20% 20%, #1e1b4b, #09090b 75%);
+  color: #e0f2fe;
+  --lyrics-color: #bae6fd;
+  --lyrics-fill-bright: #38bdf8;
+}
+
+.yourlyrics-stage[data-renderer-theme="minimal"] {
+  background: #09090b;
+  color: #e4e4e7;
+  --lyrics-color: #a1a1aa;
+  --lyrics-fill-bright: #fafafa;
+  --lyrics-lift-amount: 0.25;
+}
+
+.yourlyrics-stage[data-renderer-theme="retro"] {
+  background: linear-gradient(160deg, #271710 0%, #140c08 100%);
+  color: #fef3c7;
+  --lyrics-color: #fde68a;
+  --lyrics-fill-bright: #fbbf24;
+}

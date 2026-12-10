@@ -301,6 +301,12 @@ export interface TransliterateOptions {
   exportProfile?: ExportProfile;
   customDict?: Record<string, string>;
   customRegexRules?: CustomRegexRule[];
+  qafReflex?: 'g' | 'j' | 'q';
+  jeemReflex?: 'g' | 'j' | 'zh';
+  vocativeStyle?: 'space' | 'hyphen';
+  dualEnding?: 'ayn' | 'een';
+  koreanStyle?: 'rr' | 'mr' | 'kpop';
+  kazakhPreset?: '2021' | '2023';
 }
 
 export interface ProcessedWord extends TTMLWord {

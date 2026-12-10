@@ -71,6 +71,21 @@ function extractShaddaIndices(rawWord: string): Set<number> {
       /* =====================================================================
 PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
        * ===================================================================== */
+      const SPECIAL_PHRASES_AND_LOANWORDS: Record<string, string> = {
+        'والله': 'Wallah',
+        'انشالله': 'Inshallah',
+        'ماشاءالله': 'Mashallah',
+        'الحمدلله': 'Alhamdulillah',
+        'سبحان': 'Subhan',
+        'كول': 'cool',
+        'ستوري': 'story',
+        'لايف': 'live',
+        'فولو': 'follow',
+        'شير': 'share',
+        'براند': 'brand',
+        'ستايل': 'style',
+      };
+
       export function mapConsonant(ch: string, dialect: DialectProfile, options: TransliterateOptions, wordClean: string, indexInWord: number): string {
         const keepQaf = KEEP_QAF_WORDS.has(wordClean) || KEEP_QAF_WORDS.has(normalizeKey(wordClean));
         switch (ch) {
@@ -78,6 +93,7 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           case 'ت': return 't';
           case 'ث': return dialect.tha;
           case 'ج':
+            if (options.jeemReflex) return options.jeemReflex;
             if (dialect.id === 'khaleeji' && options.gulfJeem) return 'y';
             return dialect.jeem;
           case 'ح': return 'h';
@@ -95,7 +111,9 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           case 'ع': return "'";
           case 'غ': return 'gh';
           case 'ف': return 'f';
-          case 'ق': return keepQaf ? 'q' : dialect.qaf;
+          case 'ق':
+            if (options.qafReflex) return options.qafReflex;
+            return keepQaf ? 'q' : dialect.qaf;
           case 'ك': return 'k';
           case 'ل': return 'l';
           case 'م': return 'm';
@@ -346,21 +364,62 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
           return transliterateVocalized(rawWord, dialect, options);
         }
 
-        let word = stripDiacritics(rawWord);
+        let word = stripDiacritics(rawWord).replace(/\u0640+/g, '');
         if (!word) return rawWord;
+
+        // Poetic elongation (Madd/Tarannum): collapse 3+ identical letters (e.g. ياااا -> يا + aa)
+        let maddSuffix = '';
+        const maddMatch = word.match(/([اوي])\1{2,}$/);
+        if (maddMatch) {
+          const ch = maddMatch[1];
+          maddSuffix = ch === 'ا' ? 'aa' : (ch === 'و' ? 'uu' : 'ii');
+          word = word.slice(0, word.length - maddMatch[0].length + 1);
+        }
+
+        // Preposition + ما/من contractions
+        const prepContractions: Record<string, string> = {
+          'عما': "'amma",
+          'مما': 'mimma',
+          'فيما': 'feema',
+          'بما': 'bima',
+          'عم': "'am",
+        };
+        if (Object.prototype.hasOwnProperty.call(prepContractions, word)) {
+          return prepContractions[word] + maddSuffix;
+        }
 
         // 0. Fused Vocative + Definite Article (Khaleeji/Iraqi: يالغالي، يالحبيب، يالقمر)
         if (options.nahwVocative && word.startsWith('يال') && word.length >= 5) {
           const rest = word.slice(3);
           const firstLetter = rest[0];
           if (context) context.tags.add('نداء');
+          const sep = options.vocativeStyle === 'space' ? ' ' : '-';
           const stemRes = capitalizeFirst(lookupOrStem(rest, dialect, options, context));
           if (options.sunLetters && SUN_LETTERS.has(firstLetter)) {
             const sunC = mapConsonant(firstLetter, dialect, options, rest, 0);
             if (context) context.tags.add('شمسية');
-            return `Ya${sunC}-${stemRes}`;
+            return `Ya${sunC}${sep}${stemRes}${maddSuffix}`;
           }
-          return `Yal-${stemRes}`;
+          return `Yal${sep}${stemRes}${maddSuffix}`;
+        }
+
+        // Negation ما...ش (Egyptian/Levantine circumfix)
+        if ((dialect.id === 'egyptian' || dialect.id === 'levantine') && word.startsWith('ما') && word.endsWith('ش') && word.length >= 5 && !safeOwnGet(LEXICON, word)) {
+          const inner = word.slice(2, -1);
+          return `ma-${lookupOrStem(inner, dialect, options, context)}sh${maddSuffix}`;
+        }
+
+        // Future prefix هـ / حـ (Egyptian/Levantine) or سـ (Fusha)
+        if (word.length >= 4 && !safeOwnGet(LEXICON, word)) {
+          const first = word[0];
+          const second = word[1];
+          const isImperfectPrefix = second === 'ي' || second === 'ن' || second === 'ت' || second === 'ا' || second === 'أ';
+          if (isImperfectPrefix && ((first === 'ه' || first === 'ح') && (dialect.id === 'egyptian' || dialect.id === 'levantine'))) {
+            return `ha-${lookupOrStem(word.slice(1), dialect, options, context)}${maddSuffix}`;
+          }
+          if (isImperfectPrefix && first === 'س' && dialect.id === 'fusha') {
+            return `sa-${lookupOrStem(word.slice(1), dialect, options, context)}${maddSuffix}`;
+          }
         }
 
         // 1. Definite article الـ (and prefixed clitic + الـ like بالـ، والـ، للـ)
@@ -463,6 +522,12 @@ PHONOLOGICAL & MORPHOLOGICAL ARABIC TRANSLITERATOR
         // User custom dictionary has highest priority
         const customHit = safeOwnGet(options?.customDict, clean) ?? safeOwnGet(options?.customDict, norm);
         if (typeof customHit === 'string' && customHit.length > 0) return customHit;
+
+        // Religious phrases & modern slang/loanwords passthrough
+        const specialHit =
+          safeOwnGet(SPECIAL_PHRASES_AND_LOANWORDS, clean) ??
+          safeOwnGet(SPECIAL_PHRASES_AND_LOANWORDS, norm);
+        if (specialHit) return specialHit;
 
         const entry = safeOwnGet(LEXICON, clean) ?? safeOwnGet(LEXICON, norm);
         if (!entry) return null;

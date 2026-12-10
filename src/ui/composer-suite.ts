@@ -8,6 +8,31 @@
  */
 
 import { PrecisionAudioEngine, type SpectrogramData, type WaveformPeaks } from '../engine/audio-engine.ts';
+
+type UIDensity = 'compact' | 'comfortable' | 'spacious';
+type RendererThemeId = 'apple-dark' | 'light' | 'neon' | 'minimal' | 'retro';
+
+function setDensity(density: UIDensity): void {
+  document.documentElement.dataset.density = density;
+}
+
+function setAccentColor(hex: string): void {
+  if (/^#[0-9a-fA-F]{6}$/.test(hex)) {
+    document.documentElement.style.setProperty('--accent-primary', hex);
+  }
+}
+
+function applyRendererTheme(container: HTMLElement, theme: RendererThemeId): void {
+  container.dataset.rendererTheme = theme;
+}
+
+async function loadCustomFont(file: File): Promise<string> {
+  const familyName = `NutqCustom_${file.name.replace(/[^a-zA-Z0-9]/g, '_')}`;
+  const face = new FontFace(familyName, await file.arrayBuffer());
+  await face.load();
+  document.fonts.add(face);
+  return familyName;
+}
 import { extractAudioTags, isSupportedAudioFile } from '../engine/audio-metadata.ts';
 import {
   exportToASS,
@@ -4894,6 +4919,7 @@ export class ComposerSuiteController {
   public openPreferencesModal(container: HTMLElement | null = null, ribbon: HTMLElement | null = null): void {
     const sections = [
       { id: 'general', label: 'General' },
+      { id: 'appearance', label: 'Appearance & Fonts' },
       { id: 'syncing', label: 'Syncing' },
       { id: 'audio', label: 'Audio & spectrogram' },
       { id: 'backup', label: 'Backup' },
@@ -4948,6 +4974,49 @@ export class ComposerSuiteController {
         }
         content.appendChild(makeCard(title, desc, control));
       };
+
+      // Appearance & Fonts
+      const densitySel = el('select', 'studio-input rounded-md px-2 py-1 text-xs') as HTMLSelectElement;
+      (['compact', 'comfortable', 'spacious'] as UIDensity[]).forEach((d) => {
+        const opt = document.createElement('option');
+        opt.value = d;
+        opt.textContent = d;
+        if (document.documentElement.dataset.density === d) opt.selected = true;
+        densitySel.appendChild(opt);
+      });
+      densitySel.addEventListener('change', () => setDensity(densitySel.value as UIDensity));
+      addIfMatch('UI Density', 'Adjust spacing across the lyrics editor.', densitySel, 'appearance');
+
+      const accentInp = el('input', 'w-9 h-7 rounded cursor-pointer border-0 bg-transparent') as HTMLInputElement;
+      accentInp.type = 'color';
+      accentInp.value = '#b45309';
+      accentInp.addEventListener('input', () => setAccentColor(accentInp.value));
+      addIfMatch('Accent Color', 'Customize primary highlight color.', accentInp, 'appearance');
+
+      const themeSel = el('select', 'studio-input rounded-md px-2 py-1 text-xs') as HTMLSelectElement;
+      (['apple-dark', 'light', 'neon', 'minimal', 'retro'] as RendererThemeId[]).forEach((t) => {
+        const opt = document.createElement('option');
+        opt.value = t;
+        opt.textContent = t;
+        themeSel.appendChild(opt);
+      });
+      themeSel.addEventListener('change', () => {
+        const host = document.getElementById('yourlyricsHost');
+        if (host) applyRendererTheme(host, themeSel.value as RendererThemeId);
+      });
+      addIfMatch('Renderer Theme', 'Choose live lyrics preview theme.', themeSel, 'appearance');
+
+      const fontInp = el('input', 'text-xs') as HTMLInputElement;
+      fontInp.type = 'file';
+      fontInp.accept = '.woff2,.ttf,.otf';
+      fontInp.addEventListener('change', async () => {
+        const file = fontInp.files?.[0];
+        if (!file) return;
+        const family = await loadCustomFont(file);
+        const host = document.getElementById('yourlyricsHost');
+        if (host) host.style.fontFamily = `"${family}", sans-serif`;
+      });
+      addIfMatch('Custom Font Upload', 'Load a local .woff2 / .ttf font for preview.', fontInp, 'appearance');
 
       // General
       const langSel = el('select', 'studio-input rounded-md px-2 py-1 text-xs');

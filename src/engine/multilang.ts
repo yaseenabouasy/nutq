@@ -187,7 +187,7 @@ const JAMO_COMPAT: Record<string, string> = {
   'ㅟ': 'wi', 'ㅠ': 'yu', 'ㅡ': 'eu', 'ㅢ': 'ui', 'ㅣ': 'i',
 };
 
-export function romanizeKorean(input: string): string {
+export function romanizeKorean(input: string, koreanStyle: 'rr' | 'mr' | 'kpop' = 'rr'): string {
   const chars = Array.from(input);
   interface Syl {
     raw: string;
@@ -225,8 +225,25 @@ export function romanizeKorean(input: string): string {
     carryOnset = null;
 
     // Between-vowel ㄹ is r, word-initial is r, coda is l
-    const vowel = JUNG_TABLE[cur.jung];
+    let vowel = JUNG_TABLE[cur.jung];
+    if (koreanStyle === 'mr') {
+      if (vowel === 'eo') vowel = 'ŏ';
+      else if (vowel === 'eu') vowel = 'ŭ';
+    } else if (koreanStyle === 'kpop') {
+      if (vowel === 'eo') vowel = 'uh';
+    }
     let coda = JONG_TABLE[cur.jong];
+
+    // Palatalization: ㄷ/ㅌ batchim + 이 -> j/ch (e.g., 같이 -> gachi)
+    if (next && next.cho === 11 && next.jung === 20) {
+      if (cur.jong === 25) {
+        coda = '';
+        carryOnset = 'ch';
+      } else if (cur.jong === 7) {
+        coda = '';
+        carryOnset = 'j';
+      }
+    }
 
     if (next && cur.jong > 0) {
       // Liaison when next initial is ㅇ (cho === 11)
@@ -339,8 +356,8 @@ export function romanizeRussian(input: string): string {
   return out;
 }
 
-export function romanizeKazakh(input: string, style: RomanizationStyle): string {
-  const academic = style === 'academic';
+export function romanizeKazakh(input: string, style: RomanizationStyle, preset?: '2021' | '2023'): string {
+  const academic = style === 'academic' || preset === '2021' || preset === '2023';
   const chars = Array.from(input);
   let out = '';
 
